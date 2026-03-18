@@ -1,0 +1,346 @@
+/* ============================================================
+   Mili Test App — Ball Knowledge Liquid Glass Design System
+   Replicates the BK v6 aesthetic: frosted glass over aurora orbs
+   ============================================================ */
+
+:root {
+  /* Dark Mode (default) */
+  --bg: #0a0f0a;
+  --bg-secondary: #141a14;
+  --bg-tertiary: #1c241c;
+  --text: #ffffff;
+  --text-secondary: #d0d8c8;
+  --accent: #4a5d3a;
+  --accent-light: rgba(74, 93, 58, 0.3);
+  --gold: #c4a35a;
+  --sepia: #8b7355;
+  --border: rgba(120, 160, 100, 0.08);
+  --border-strong: rgba(120, 160, 100, 0.15);
+  --red: #e54545;
+  --green: #5a8c5a;
+  --blue: #5a7a9c;
+
+  /* Glass tokens */
+  --glass-bg: rgba(10, 18, 12, 0.55);
+  --glass-bg-deep: rgba(4, 8, 5, 0.7);
+  --glass-bg-header: rgba(6, 12, 8, 0.53);
+  --glass-bg-pill: rgba(10, 18, 12, 0.45);
+  --glass-bg-pill-active: rgba(30, 55, 25, 0.55);
+  --glass-blur: blur(30px) saturate(170%);
+  --glass-blur-heavy: blur(40px) saturate(170%);
+  --glass-blur-light: blur(12px) saturate(160%);
+  --glass-radius: 20px;
+  --glass-radius-sm: 16px;
+  --glass-radius-pill: 50px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+/* ============================================================
+   Aurora Orbs — animated gradient blobs behind everything
+   ============================================================ */
+.aurora-container {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.aurora-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(70px);
+  will-change: transform;
+}
+
+.aurora-orb-1 {
+  width: 50vw;
+  height: 50vw;
+  max-width: 500px;
+  max-height: 500px;
+  top: -10%;
+  left: -10%;
+  background: radial-gradient(circle, rgba(15, 50, 25, 0.75) 0%, transparent 70%);
+  animation: aurora-drift-1 7.6s ease-in-out infinite alternate;
+}
+
+.aurora-orb-2 {
+  width: 40vw;
+  height: 40vw;
+  max-width: 400px;
+  max-height: 400px;
+  top: 40%;
+  right: -15%;
+  background: radial-gradient(circle, rgba(90, 110, 35, 0.6) 0%, transparent 70%);
+  animation: aurora-drift-2 9.6s ease-in-out infinite alternate;
+}
+
+.aurora-orb-3 {
+  width: 45vw;
+  height: 45vw;
+  max-width: 450px;
+  max-height: 450px;
+  bottom: -10%;
+  left: 30%;
+  background: radial-gradient(circle, rgba(20, 65, 50, 0.7) 0%, transparent 70%);
+  animation: aurora-drift-3 8s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-drift-1 {
+  0%   { transform: translate(0, 0) scale(0.85); }
+  50%  { transform: translate(12vw, 10vh) scale(1.1); }
+  100% { transform: translate(-5vw, 15vh) scale(0.95); }
+}
+
+@keyframes aurora-drift-2 {
+  0%   { transform: translate(0, 0) scale(1.0); }
+  50%  { transform: translate(-15vw, -8vh) scale(0.8); }
+  100% { transform: translate(5vw, 12vh) scale(1.15); }
+}
+
+@keyframes aurora-drift-3 {
+  0%   { transform: translate(0, 0) scale(0.9); }
+  50%  { transform: translate(10vw, -12vh) scale(1.2); }
+  100% { transform: translate(-8vw, -5vh) scale(0.85); }
+}
+
+/* Noise texture overlay */
+.noise-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.04;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 256px 256px;
+}
+
+/* Vignette */
+.vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 50%, rgba(0, 0, 0, 0.2) 100%);
+}
+
+/* ============================================================
+   Glass Components
+   ============================================================ */
+
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border);
+  border-radius: var(--glass-radius);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.glass-card:hover {
+  box-shadow:
+    0 12px 40px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.glass-header {
+  background: var(--glass-bg-header);
+  backdrop-filter: var(--glass-blur-heavy);
+  -webkit-backdrop-filter: var(--glass-blur-heavy);
+  border-bottom: 1px solid rgba(120, 160, 100, 0.07);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
+}
+
+.glass-pill {
+  background: var(--glass-bg-pill);
+  backdrop-filter: var(--glass-blur-light);
+  -webkit-backdrop-filter: var(--glass-blur-light);
+  border: 1px solid var(--border);
+  border-radius: var(--glass-radius-pill);
+  transition: all 0.15s ease;
+}
+
+.glass-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.glass-pill-active {
+  background: var(--glass-bg-pill-active);
+  border: 1px solid rgba(100, 150, 70, 0.25);
+}
+
+.glass-input {
+  background: rgba(10, 18, 12, 0.4);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--border);
+  border-radius: var(--glass-radius-pill);
+  transition: border-color 0.2s ease;
+}
+
+.glass-input:focus-within {
+  border-color: rgba(100, 150, 70, 0.3);
+  box-shadow: 0 0 0 3px rgba(74, 93, 58, 0.15);
+}
+
+.glass-score {
+  background: var(--glass-bg-deep);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.4),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.02);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.glass-badge {
+  background: var(--glass-bg-pill);
+  backdrop-filter: var(--glass-blur-light);
+  -webkit-backdrop-filter: var(--glass-blur-light);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 3px 10px;
+  letter-spacing: 0.03em;
+}
+
+.glass-badge-live {
+  background: rgba(220, 50, 50, 0.35);
+  border: 1px solid rgba(229, 69, 69, 0.3);
+  color: #ff7070;
+  animation: live-glow 2s ease-in-out infinite;
+}
+
+@keyframes live-glow {
+  0%, 100% { box-shadow: 0 0 8px rgba(229, 69, 69, 0.2); }
+  50%      { box-shadow: 0 0 16px rgba(229, 69, 69, 0.4); }
+}
+
+/* Chat-specific glass */
+.glass-chat-bubble {
+  background: rgba(10, 18, 12, 0.5);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid var(--border);
+  border-radius: 18px 18px 18px 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+.glass-chat-bubble-user {
+  background: rgba(30, 55, 25, 0.5);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(100, 150, 70, 0.15);
+  border-radius: 18px 18px 6px 18px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+/* ============================================================
+   Typography utilities
+   ============================================================ */
+.font-display { font-family: 'Playfair Display', Georgia, serif; }
+.font-body    { font-family: 'Cormorant Garamond', Georgia, serif; }
+.font-mono    { font-family: 'JetBrains Mono', monospace; }
+
+.text-gold    { color: var(--gold); }
+.text-accent  { color: var(--accent); }
+.text-muted   { color: var(--text-secondary); }
+
+/* ============================================================
+   Animations
+   ============================================================ */
+.page-enter {
+  animation: pageEnter 0.3s ease-out;
+}
+
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+.cursor-blink {
+  animation: blink 1s infinite;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.fade-in {
+  animation: fadeIn 0.4s ease-out;
+}
+
+/* Tool pill enter animation */
+@keyframes toolSlideIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.95); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.tool-pill-enter {
+  animation: toolSlideIn 0.2s ease-out;
+}
+
+/* Skeleton shimmer */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.8s infinite;
+  border-radius: 8px;
+}
+
+/* ============================================================
+   Scrollbar
+   ============================================================ */
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(120, 160, 100, 0.15); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(120, 160, 100, 0.25); }
+
+/* ============================================================
+   Content area — sits above aurora orbs
+   ============================================================ */
+.content-layer {
+  position: relative;
+  z-index: 2;
+  min-height: 100vh;
+}

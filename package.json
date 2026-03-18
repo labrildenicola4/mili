@@ -9,23 +9,28 @@
     "src"
   ],
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
-    "lint": "tsc --noEmit",
-    "clean": "rm -rf dist"
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "build:lib": "tsup",
+    "dev:lib": "tsup --watch",
+    "lint": "tsc --noEmit -p tsconfig.app.json",
+    "clean": "rm -rf dist .next"
   },
   "peerDependencies": {
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0",
-    "next": "^14.0.0",
-    "@supabase/supabase-js": "^2.0.0",
-    "@supabase/ssr": "^0.1.0"
+    "@supabase/ssr": "^0.1.0",
+    "@supabase/supabase-js": "^2.0.0"
   },
   "dependencies": {
-    "@google/genai": "^1.41.0",
-    "lucide-react": "^0.312.0"
+    "@google/genai": "^1.45.0",
+    "@supabase/supabase-js": "^2.0.0",
+    "lucide-react": "^0.312.0",
+    "next": "^14.2.0",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
   },
   "devDependencies": {
+    "@types/node": "^20.0.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "tsup": "^8.0.0",

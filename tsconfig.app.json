@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "declaration": false,
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "noEmit": true,
+    "allowJs": true,
+    "paths": {
+      "@/*": ["./*"],
+      "@mili/*": ["./src/*"]
+    },
+    "plugins": [
+      { "name": "next" }
+    ]
+  },
+  "include": ["app/**/*", "src/**/*", "next-env.d.ts", "next.config.js"],
+  "exclude": ["node_modules", "dist"]
+}

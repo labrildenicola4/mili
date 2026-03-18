@@ -1,4 +1,4 @@
-// Mili - AI Sports Assistant
+// Mili - AI Sports Intelligence Engine
 // Main entry point — exports everything the host app needs
 
 // Components
@@ -13,8 +13,36 @@ export { useSubscription } from './hooks/use-subscription';
 
 // Server-side: API handler + tool registration
 export { handleMiliChat, FREE_DAILY_LIMIT } from './api/chat-handler';
+export { configureLimits, getLimits, getGlobalBudgetStatus } from './api/chat-handler';
+export type { RateLimits } from './api/chat-handler';
 export { registerToolHandlers, TOOL_DECLARATIONS, executeToolCall } from './lib/tools';
+export { createSupabaseHandlers } from './lib/supabase-handlers';
 export { getGeminiClient, getSystemPrompt, GEMINI_MODEL } from './lib/gemini';
+
+// Security
+export { checkRateLimit, validateChatInput, sanitizeToolArgs, sanitizeQueryArg } from './lib/security';
+
+// Cache (for host app monitoring)
+export { ResponseCache } from './lib/cache';
+
+// Analytics (for direct use outside chat)
+export { getSituationalSplits, getEloRatings, predictMatchup, detectTrends } from './lib/analytics';
+
+// Briefings & Predictions (for direct use / cron jobs)
+export { generateDayBriefings, generateSingleBriefing } from './lib/briefings';
+export { logPrediction, gradePredictions, getPredictionRecord } from './lib/predictions';
+
+// Odds Aggregator
+export { getAggregatedOdds, getAggregatedOddsForDay } from './lib/odds-aggregator';
+
+// Daily Digest
+export { generateDailyDigest, getMultiSportDigest } from './lib/daily-digest';
+
+// Comparison & Simulation
+export { compareTeams, simulateSeason } from './lib/comparison';
+
+// Convince Me
+export { convinceMe } from './lib/convince-me';
 
 // Types
 export type {

@@ -58,33 +58,68 @@ export interface ChatUsage {
 
 // Tool display names for the UI
 export const TOOL_DISPLAY_NAMES: Record<string, string> = {
+  // NBA
   get_nba_games: 'NBA scores',
   get_nba_game_details: 'NBA box score',
   get_nba_standings: 'NBA standings',
   get_nba_leaders: 'NBA stat leaders',
   get_nba_team_details: 'NBA team info',
   get_nba_team_rankings: 'NBA rankings',
+  // NFL
   get_nfl_games: 'NFL scores',
   get_nfl_game_details: 'NFL game details',
   get_nfl_standings: 'NFL standings',
   get_nfl_leaders: 'NFL stat leaders',
   get_nfl_team_stats: 'NFL team stats',
+  // MLB
   get_mlb_games: 'MLB scores',
   get_mlb_game_details: 'MLB box score',
   get_mlb_standings: 'MLB standings',
   get_mlb_team_details: 'MLB team info',
+  // College Basketball
   get_college_basketball_games: 'college basketball scores',
   get_college_basketball_game_details: 'college basketball box score',
   get_college_basketball_standings: 'college basketball standings',
   get_college_basketball_rankings: 'Top 25 rankings',
+  // College Football
   get_college_football_games: 'college football scores',
   get_college_football_standings: 'college football standings',
   get_college_football_rankings: 'CFP rankings',
+  // Soccer
   get_soccer_fixtures: 'soccer fixtures',
   get_soccer_match_details: 'match details',
   get_soccer_standings: 'league table',
   get_soccer_top_scorers: 'top scorers',
   get_soccer_team_info: 'team info',
+  // Odds & Betting
+  get_game_odds: 'game odds',
+  get_odds_comparison: 'odds comparison',
+  // Search & Analysis
+  search_players: 'searching players',
+  search_teams: 'searching teams',
+  get_head_to_head: 'head-to-head history',
+  get_injuries: 'injury report',
+  // Analytics
+  get_situational_splits: 'analyzing situational splits',
+  get_elo_ratings: 'computing Elo power ratings',
+  predict_matchup: 'predicting matchup',
+  detect_trends: 'detecting trends',
+  // Broadcast Stats & Win Probability
+  get_broadcast_stats: 'crunching team stats',
+  get_win_probability: 'calculating win probability',
+  // Briefings & Predictions
+  get_day_briefings: 'generating game briefings',
+  get_single_briefing: 'building game preview',
+  get_prediction_record: 'pulling prediction record',
+  // Aggregated Odds
+  get_aggregated_odds: 'aggregating odds sources',
+  // Daily Digest
+  get_daily_digest: 'compiling daily digest',
+  // Comparison & Simulation
+  compare_teams: 'comparing teams',
+  simulate_season: 'simulating season',
+  // Convince Me
+  convince_me: 'building the case',
 };
 
 // Theme interface - Mili accepts this from the host app

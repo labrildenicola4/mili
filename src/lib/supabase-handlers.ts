@@ -1,0 +1,1000 @@
+// Built-in Supabase tool handlers for Mili
+// Queries cron-populated tables: espn_games_cache, standings_cache, player_cache
+// Fetches live odds from Polymarket API
+// Includes analytics engines: situational splits, Elo ratings, trend detection
+//
+// Usage in host app:
+//   import { createSupabaseHandlers } from '@ball-knowledge/mili';
+//   import { registerToolHandlers } from '@ball-knowledge/mili';
+//
+//   const supabase = createClient(url, serviceKey);
+//   registerToolHandlers(createSupabaseHandlers(supabase));
+
+import { getSituationalSplits, getEloRatings, predictMatchup, detectTrends } from './analytics';
+import { checkGlobalBudget } from './security';
+import { oddsCache, toolResultCache, buildOddsCacheKey, getTTLForTool } from './cache';
+import { generateDayBriefings, generateSingleBriefing } from './briefings';
+import { getPredictionRecord } from './predictions';
+import { getAggregatedOddsForDay } from './odds-aggregator';
+import { generateDailyDigest, getMultiSportDigest } from './daily-digest';
+import { compareTeams, simulateSeason } from './comparison';
+import { convinceMe } from './convince-me';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SupabaseClient = any;
+
+// ============================================================
+// Sport type mapping — matches espn-sync-config.ts in host app
+// ============================================================
+const SPORT_TYPE_MAP: Record<string, string> = {
+  nba: 'basketball_nba',
+  nfl: 'football_nfl',
+  mlb: 'baseball',
+  ncaab: 'basketball',
+  cfb: 'football_college',
+  nhl: 'hockey_nhl',
+};
+
+function todayET(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+// ============================================================
+// Polymarket odds (fetched live, not from DB)
+// ============================================================
+const GAMMA_API = 'https://gamma-api.polymarket.com';
+
+const POLYMARKET_SERIES: Record<string, number[]> = {
+  nba: [10345, 2],
+  ncaab: [10470],
+  nfl: [10187, 1],
+  mlb: [10062],
+  cfb: [10210, 10002],
+};
+
+const SLUG_PREFIX: Record<string, string> = {
+  nba: 'nba',
+  ncaab: 'cbb',
+  nfl: 'nfl',
+  mlb: 'mlb',
+  cfb: 'cfb',
+};
+
+// Soccer league codes → Polymarket series IDs
+const SOCCER_SERIES: Record<number, number> = {
+  39: 10188,   // Premier League
+  140: 10193,  // La Liga
+  135: 10203,  // Serie A
+  78: 10194,   // Bundesliga
+  61: 10195,   // Ligue 1
+  2: 10204,    // Champions League
+  3: 10209,    // Europa League
+};
+
+function normalizeTeamName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(fc|cf|sc|afc|utd)\b/gi, '')
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function teamsMatch(name1: string, name2: string): boolean {
+  const n1 = normalizeTeamName(name1);
+  const n2 = normalizeTeamName(name2);
+  if (n1 === n2) return true;
+  if (n1.includes(n2) || n2.includes(n1)) return true;
+  const words1 = n1.split(' ').filter(w => w.length > 3);
+  const words2 = n2.split(' ').filter(w => w.length > 3);
+  return words1.some(w1 => words2.some(w2 => w1 === w2));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+interface PolyEvent { title: string; slug: string; endDate: string; markets: any[] }
+
+async function fetchPolymarketOdds(
+  sport: string,
+  homeTeam: string,
+  awayTeam: string,
+  homeAbbrev: string,
+  awayAbbrev: string,
+  gameDate: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  const dateStr = new Date(gameDate).toISOString().split('T')[0];
+
+  // Try slug-based lookup first (US sports)
+  const prefix = SLUG_PREFIX[sport];
+  if (prefix) {
+    try {
+      const slug = `${prefix}-${awayAbbrev.toLowerCase()}-${homeAbbrev.toLowerCase()}-${dateStr}`;
+      const res = await fetch(`${GAMMA_API}/events?slug=${slug}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const events: PolyEvent[] = await res.json();
+        if (events.length) {
+          const odds = extractOdds(events[0], homeTeam, awayTeam, false);
+          if (odds) return odds;
+        }
+      }
+    } catch { /* fall through */ }
+  }
+
+  // Series-based fallback
+  const seriesIds = POLYMARKET_SERIES[sport];
+  if (!seriesIds?.length) return null;
+
+  for (const sid of seriesIds) {
+    try {
+      const res = await fetch(
+        `${GAMMA_API}/events?series_id=${sid}&active=true&closed=false&limit=200`,
+        { headers: { Accept: 'application/json' } },
+      );
+      if (!res.ok) continue;
+      const events: PolyEvent[] = await res.json();
+
+      for (const event of events) {
+        const eventDate = new Date(event.endDate).toISOString().split('T')[0];
+        const diff = Math.abs(new Date(eventDate).getTime() - new Date(dateStr).getTime());
+        if (diff / 86400000 > 1) continue;
+        if (teamsMatch(event.title, homeTeam) && teamsMatch(event.title, awayTeam)) {
+          const odds = extractOdds(event, homeTeam, awayTeam, false);
+          if (odds) return odds;
+        }
+      }
+    } catch { continue; }
+  }
+
+  return null;
+}
+
+async function fetchSoccerOdds(
+  leagueId: number,
+  homeTeam: string,
+  awayTeam: string,
+  matchDate: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  const seriesId = SOCCER_SERIES[leagueId];
+  if (!seriesId) return null;
+
+  const dateStr = new Date(matchDate).toISOString().split('T')[0];
+
+  try {
+    const res = await fetch(
+      `${GAMMA_API}/events?series_id=${seriesId}&active=true&closed=false&limit=50`,
+      { headers: { Accept: 'application/json' } },
+    );
+    if (!res.ok) return null;
+    const events: PolyEvent[] = await res.json();
+
+    for (const event of events) {
+      const eventDate = new Date(event.endDate).toISOString().split('T')[0];
+      const diff = Math.abs(new Date(eventDate).getTime() - new Date(dateStr).getTime());
+      if (diff / 86400000 > 1) continue;
+      if (teamsMatch(event.title, homeTeam) && teamsMatch(event.title, awayTeam)) {
+        return extractOdds(event, homeTeam, awayTeam, true);
+      }
+    }
+  } catch { /* */ }
+
+  return null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function extractOdds(event: PolyEvent, home: string, away: string, hasDraw: boolean): any {
+  const markets = event.markets || [];
+  if (!markets.length) return null;
+
+  let homeWin = 0, awayWin = 0, draw = 0;
+
+  for (const market of markets) {
+    const q = (market.question || '').toLowerCase();
+    const outcomes: string[] = JSON.parse(market.outcomes || '[]');
+    const prices: string[] = JSON.parse(market.outcomePrices || '[]');
+
+    if (outcomes.length === 2 && markets.length === 1) {
+      // Single market with two outcomes (US sports moneyline)
+      for (let i = 0; i < outcomes.length; i++) {
+        const price = parseFloat(prices[i]) || 0;
+        if (teamsMatch(outcomes[i], home)) homeWin = price;
+        else if (teamsMatch(outcomes[i], away)) awayWin = price;
+      }
+      if (homeWin === 0 && awayWin === 0 && prices.length === 2) {
+        awayWin = parseFloat(prices[0]) || 0;
+        homeWin = parseFloat(prices[1]) || 0;
+      }
+    } else {
+      // Multi-market (Yes/No per outcome)
+      const yesIdx = outcomes.findIndex(o => o.toLowerCase() === 'yes');
+      const yesPrice = yesIdx >= 0 ? parseFloat(prices[yesIdx]) || 0 : 0;
+      if (q.includes('draw')) draw = yesPrice;
+      else if (teamsMatch(q, home)) homeWin = yesPrice;
+      else if (teamsMatch(q, away)) awayWin = yesPrice;
+    }
+  }
+
+  const total = homeWin + awayWin + draw;
+  if (total < 0.3) return null;
+
+  return {
+    homeWin: Math.round((homeWin / total) * 1000) / 10,
+    awayWin: Math.round((awayWin / total) * 1000) / 10,
+    draw: hasDraw ? Math.round((draw / total) * 1000) / 10 : null,
+    source: 'polymarket',
+    lastUpdated: new Date().toISOString(),
+    homeTeam: home,
+    awayTeam: away,
+  };
+}
+
+// ============================================================
+// Broadcast-style derived stats (computed from espn_games_cache)
+// ============================================================
+
+async function computeBroadcastStats(
+  supabase: SupabaseClient,
+  sportType: string,
+  teamName: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  // Pull all finished games for this team this season
+  const { data: games, error } = await supabase
+    .from('espn_games_cache')
+    .select('*')
+    .eq('sport_type', sportType)
+    .eq('status', 'final')
+    .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
+    .order('game_date', { ascending: true });
+
+  if (error || !games?.length) {
+    return { error: error?.message || 'No game data found for this team.' };
+  }
+
+  // Compute derived stats
+  let wins = 0, losses = 0;
+  let homeWins = 0, homeLosses = 0, awayWins = 0, awayLosses = 0;
+  let totalPointsFor = 0, totalPointsAgainst = 0;
+  let blowoutWins = 0; // Won by 15+ (basketball) or 14+ (football) or 5+ (baseball)
+  let closeGames = 0; // Decided by ≤5 (basketball/football) or ≤2 (baseball)
+  let closeWins = 0;
+  let currentStreak = 0;
+  let streakType: 'W' | 'L' = 'W';
+  const last10: string[] = [];
+  const marginHistory: number[] = [];
+
+  const isBaseball = sportType === 'baseball';
+  const closeMargin = isBaseball ? 2 : 5;
+  const blowoutMargin = isBaseball ? 5 : sportType.includes('basketball') ? 15 : 14;
+
+  for (const game of games) {
+    const isHome = game.home_team_name.toLowerCase().includes(teamName.toLowerCase());
+    const teamScore = isHome ? (game.home_score ?? 0) : (game.away_score ?? 0);
+    const oppScore = isHome ? (game.away_score ?? 0) : (game.home_score ?? 0);
+    const margin = teamScore - oppScore;
+    const won = margin > 0;
+
+    marginHistory.push(margin);
+    totalPointsFor += teamScore;
+    totalPointsAgainst += oppScore;
+
+    if (won) {
+      wins++;
+      if (isHome) homeWins++; else awayWins++;
+      if (margin >= blowoutMargin) blowoutWins++;
+    } else {
+      losses++;
+      if (isHome) homeLosses++; else awayLosses++;
+    }
+
+    if (Math.abs(margin) <= closeMargin) {
+      closeGames++;
+      if (won) closeWins++;
+    }
+
+    // Streak tracking
+    const result = won ? 'W' : 'L';
+    last10.push(result);
+    if (last10.length > 10) last10.shift();
+
+    if (games.indexOf(game) === 0) {
+      currentStreak = 1;
+      streakType = won ? 'W' : 'L';
+    } else {
+      if ((won && streakType === 'W') || (!won && streakType === 'L')) {
+        currentStreak++;
+      } else {
+        currentStreak = 1;
+        streakType = won ? 'W' : 'L';
+      }
+    }
+  }
+
+  const totalGames = wins + losses;
+  const avgMargin = totalGames > 0 ? (totalPointsFor - totalPointsAgainst) / totalGames : 0;
+  const avgPointsFor = totalGames > 0 ? totalPointsFor / totalGames : 0;
+  const avgPointsAgainst = totalGames > 0 ? totalPointsAgainst / totalGames : 0;
+
+  // Expected wins based on Pythagorean expectation
+  const exponent = isBaseball ? 1.83 : sportType.includes('basketball') ? 13.91 : 2.37;
+  const pythagWinPct = totalPointsFor > 0
+    ? Math.pow(totalPointsFor, exponent) / (Math.pow(totalPointsFor, exponent) + Math.pow(totalPointsAgainst, exponent))
+    : 0.5;
+  const expectedWins = Math.round(pythagWinPct * totalGames * 10) / 10;
+
+  // Luck factor: actual wins vs expected
+  const luckFactor = wins - expectedWins;
+
+  return {
+    team: teamName,
+    record: `${wins}-${losses}`,
+    homeRecord: `${homeWins}-${homeLosses}`,
+    awayRecord: `${awayWins}-${awayLosses}`,
+    currentStreak: `${streakType}${currentStreak}`,
+    last10: last10.join(''),
+    avgPointsFor: Math.round(avgPointsFor * 10) / 10,
+    avgPointsAgainst: Math.round(avgPointsAgainst * 10) / 10,
+    avgMargin: Math.round(avgMargin * 10) / 10,
+    closeGameRecord: `${closeWins}-${closeGames - closeWins} in games decided by ${closeMargin} or fewer`,
+    blowoutWins,
+    // Pythagorean analysis — the "are they actually good or just lucky" stat
+    expectedWins,
+    actualWins: wins,
+    luckFactor: Math.round(luckFactor * 10) / 10,
+    luckAnalysis: luckFactor > 2
+      ? `Overperforming expected record by ${Math.round(luckFactor)} wins — potential regression candidate`
+      : luckFactor < -2
+      ? `Underperforming expected record by ${Math.round(Math.abs(luckFactor))} wins — likely better than their record suggests`
+      : `Record tracks closely with expected wins — sustainable performance`,
+    gamesPlayed: totalGames,
+  };
+}
+
+// Win probability estimate based on sport, score, and period/time
+function estimateWinProbability(
+  sportType: string,
+  homeScore: number,
+  awayScore: number,
+  period: number | null,
+  clock: string | null,
+  status: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): any {
+  if (status === 'final') {
+    return {
+      homeWinProb: homeScore > awayScore ? 100 : homeScore === awayScore ? 50 : 0,
+      awayWinProb: awayScore > homeScore ? 100 : homeScore === awayScore ? 50 : 0,
+      status: 'final',
+    };
+  }
+
+  if (status === 'scheduled') {
+    return {
+      homeWinProb: 55, // Home advantage baseline
+      awayWinProb: 45,
+      status: 'pregame',
+      note: 'Baseline home-court/field advantage. Check odds for a sharper estimate.',
+    };
+  }
+
+  const margin = homeScore - awayScore;
+  const currentPeriod = period || 1;
+
+  // Sport-specific win probability models (simplified)
+  if (sportType.includes('basketball')) {
+    // Basketball: ~4 periods, each possession worth ~2 pts
+    const totalPeriods = sportType === 'basketball' ? 2 : 4; // College = 2 halves, NBA = 4 quarters
+    const progress = Math.min(currentPeriod / totalPeriods, 0.95);
+    // Margin impact increases as game progresses
+    const marginFactor = margin * (0.5 + progress * 2.5);
+    const baseProb = 1 / (1 + Math.exp(-marginFactor / 10));
+    const homeAdv = 0.02 * (1 - progress); // Home advantage fades
+    const homeProb = Math.max(1, Math.min(99, Math.round((baseProb + homeAdv) * 100)));
+    return {
+      homeWinProb: homeProb,
+      awayWinProb: 100 - homeProb,
+      margin,
+      period: currentPeriod,
+      clock,
+      note: margin === 0 ? 'Tied game — slight home edge' :
+        `${Math.abs(margin)}-point ${margin > 0 ? 'home' : 'away'} lead`,
+    };
+  }
+
+  if (sportType.includes('football')) {
+    // Football: 4 quarters, scores come in chunks (3, 6, 7, 8)
+    const progress = Math.min(currentPeriod / 4, 0.95);
+    const marginFactor = margin * (0.3 + progress * 2.0);
+    const baseProb = 1 / (1 + Math.exp(-marginFactor / 8));
+    const homeAdv = 0.03 * (1 - progress);
+    const homeProb = Math.max(1, Math.min(99, Math.round((baseProb + homeAdv) * 100)));
+    return {
+      homeWinProb: homeProb,
+      awayWinProb: 100 - homeProb,
+      margin,
+      period: currentPeriod,
+      clock,
+      note: margin === 0 ? 'Tied — home field advantage in play' :
+        `${Math.abs(margin)}-point ${margin > 0 ? 'home' : 'away'} lead in Q${currentPeriod}`,
+    };
+  }
+
+  if (sportType === 'baseball') {
+    // Baseball: 9 innings, runs are scarce
+    const progress = Math.min(currentPeriod / 9, 0.95);
+    const marginFactor = margin * (0.5 + progress * 3.0);
+    const baseProb = 1 / (1 + Math.exp(-marginFactor / 3));
+    const homeAdv = 0.04 * (1 - progress); // Home bats last = bigger advantage
+    const homeProb = Math.max(1, Math.min(99, Math.round((baseProb + homeAdv) * 100)));
+    return {
+      homeWinProb: homeProb,
+      awayWinProb: 100 - homeProb,
+      margin,
+      inning: currentPeriod,
+      clock,
+      note: `${Math.abs(margin)}-run ${margin > 0 ? 'home' : 'away'} lead in the ${currentPeriod}${['st','nd','rd'][currentPeriod-1] || 'th'}`,
+    };
+  }
+
+  // Generic fallback
+  const baseProb = 1 / (1 + Math.exp(-margin / 5));
+  const homeProb = Math.max(1, Math.min(99, Math.round((baseProb + 0.02) * 100)));
+  return { homeWinProb: homeProb, awayWinProb: 100 - homeProb, margin };
+}
+
+// ============================================================
+// Main handler factory
+// ============================================================
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createSupabaseHandlers(supabase: SupabaseClient): Record<string, (args: any) => Promise<any>> {
+  // Helper: query espn_games_cache for a specific sport
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function getGames(sportType: string, date?: string): Promise<any> {
+    const gameDate = date || todayET();
+    const { data, error } = await supabase
+      .from('espn_games_cache')
+      .select('*')
+      .eq('sport_type', sportType)
+      .eq('game_date', gameDate)
+      .order('kickoff', { ascending: true });
+    if (error) return { error: error.message };
+    return data;
+  }
+
+  // Helper: get a single game's details
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function getGameDetails(sportType: string, gameId: string): Promise<any> {
+    const { data, error } = await supabase
+      .from('espn_games_cache')
+      .select('*')
+      .eq('sport_type', sportType)
+      .eq('espn_game_id', gameId)
+      .single();
+    if (error) return { error: error.message };
+    return data;
+  }
+
+  // Helper: get standings from JSONB cache
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function getStandings(leagueCode: string): Promise<any> {
+    const { data, error } = await supabase
+      .from('standings_cache')
+      .select('standings, updated_at')
+      .eq('league_code', leagueCode)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .single();
+    if (error) return { error: error.message };
+    return data?.standings;
+  }
+
+  return {
+    // ==================== NBA ====================
+    get_nba_games: (args: { date?: string }) => getGames('basketball_nba', args.date),
+    get_nba_game_details: (args: { game_id: string }) => getGameDetails('basketball_nba', args.game_id),
+    get_nba_standings: () => getStandings('NBA'),
+    get_nba_leaders: () => getStandings('NBA'), // Leaders stored in same cache
+    get_nba_team_details: async (args: { team_id: string }) => {
+      // Get team's recent games + player cache
+      const [games, player] = await Promise.all([
+        supabase
+          .from('espn_games_cache')
+          .select('*')
+          .eq('sport_type', 'basketball_nba')
+          .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+          .eq('status', 'final')
+          .order('game_date', { ascending: false })
+          .limit(10),
+        supabase
+          .from('player_cache')
+          .select('*')
+          .eq('sport', 'basketball_nba')
+          .ilike('player_data->>team_id', args.team_id),
+      ]);
+      return {
+        recentGames: games.data,
+        players: player.data,
+      };
+    },
+    get_nba_team_rankings: () => getStandings('NBA'),
+
+    // ==================== NFL ====================
+    get_nfl_games: (args: { date?: string }) => getGames('football_nfl', args.date),
+    get_nfl_game_details: (args: { game_id: string }) => getGameDetails('football_nfl', args.game_id),
+    get_nfl_standings: () => getStandings('NFL'),
+    get_nfl_leaders: () => getStandings('NFL'),
+    get_nfl_team_stats: async (args: { team_id: string }) => {
+      const { data } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('sport_type', 'football_nfl')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .eq('status', 'final')
+        .order('game_date', { ascending: false });
+      return data;
+    },
+
+    // ==================== MLB ====================
+    get_mlb_games: (args: { date?: string }) => getGames('baseball', args.date),
+    get_mlb_game_details: (args: { game_id: string }) => getGameDetails('baseball', args.game_id),
+    get_mlb_standings: () => getStandings('MLB'),
+    get_mlb_team_details: async (args: { team_id: string }) => {
+      const { data } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('sport_type', 'baseball')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .eq('status', 'final')
+        .order('game_date', { ascending: false })
+        .limit(15);
+      return data;
+    },
+
+    // ==================== College Basketball ====================
+    get_college_basketball_games: (args: { date?: string }) => getGames('basketball', args.date),
+    get_college_basketball_game_details: (args: { game_id: string }) => getGameDetails('basketball', args.game_id),
+    get_college_basketball_standings: () => getStandings('CBB_RANKINGS'),
+    get_college_basketball_rankings: () => getStandings('CBB_RANKINGS'),
+
+    // ==================== College Football ====================
+    get_college_football_games: (args: { date?: string }) => getGames('football_college', args.date),
+    get_college_football_standings: () => getStandings('CFB_RANKINGS'),
+    get_college_football_rankings: () => getStandings('CFB_RANKINGS'),
+
+    // ==================== Soccer ====================
+    get_soccer_fixtures: async (args: { date: string; league_id?: number }) => {
+      let q = supabase
+        .from('fixtures_cache')
+        .select('*')
+        .eq('fixture_date', args.date)
+        .order('kickoff', { ascending: true });
+      if (args.league_id) q = q.eq('league_id', args.league_id);
+      const { data, error } = await q;
+      if (error) {
+        // Fallback to espn_games_cache if fixtures_cache doesn't have soccer
+        return { error: error.message, hint: 'Soccer fixture data may not be available for this date.' };
+      }
+      return data;
+    },
+    get_soccer_match_details: async (args: { fixture_id: number }) => {
+      const { data, error } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .eq('id', args.fixture_id)
+        .single();
+      if (error) return { error: error.message };
+      return data;
+    },
+    get_soccer_standings: async (args: { league_id: number }) => {
+      const { data, error } = await supabase
+        .from('standings_cache')
+        .select('standings, updated_at')
+        .eq('league_code', String(args.league_id))
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .single();
+      if (error) return { error: error.message };
+      return data?.standings;
+    },
+    get_soccer_top_scorers: async (args: { league_id: number }) => {
+      const { data, error } = await supabase
+        .from('standings_cache')
+        .select('standings')
+        .eq('league_code', `${args.league_id}_SCORERS`)
+        .limit(1)
+        .single();
+      if (error) return { error: error.message, hint: 'Top scorer data may not be synced for this league.' };
+      return data?.standings;
+    },
+    get_soccer_team_info: async (args: { team_id: number }) => {
+      const { data } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .order('fixture_date', { ascending: false })
+        .limit(10);
+      return data;
+    },
+
+    // ==================== Odds (Polymarket live, budget-protected + cached) ====================
+    get_game_odds: async (args: { sport: string; game_id?: string }) => {
+      const sportType = SPORT_TYPE_MAP[args.sport];
+
+      if (args.game_id) {
+        const table = args.sport === 'soccer' ? 'fixtures_cache' : 'espn_games_cache';
+        const idCol = args.sport === 'soccer' ? 'id' : 'espn_game_id';
+        const { data: game } = await supabase.from(table).select('*').eq(idCol, args.game_id).single();
+        if (!game) return { error: 'Game not found' };
+
+        const homeTeam = game.home_team_name;
+        const awayTeam = game.away_team_name;
+        const homeAbbrev = game.home_team_abbrev || '';
+        const awayAbbrev = game.away_team_abbrev || '';
+        const gameDate = game.game_date || game.fixture_date;
+
+        // Check cache first
+        const cacheKey = buildOddsCacheKey(args.sport, homeTeam, awayTeam, gameDate);
+        const cached = oddsCache.get(cacheKey);
+        if (cached) return cached;
+
+        // Check Polymarket budget
+        if (!checkGlobalBudget('polymarket')) {
+          return { error: 'Odds service temporarily unavailable — API budget exhausted. Try again in a few minutes.' };
+        }
+
+        const result = args.sport === 'soccer'
+          ? await fetchSoccerOdds(game.league_id, homeTeam, awayTeam, gameDate)
+          : await fetchPolymarketOdds(args.sport, homeTeam, awayTeam, homeAbbrev, awayAbbrev, gameDate);
+
+        if (result) oddsCache.set(cacheKey, result);
+        return result;
+      }
+
+      // Bulk odds — limit Polymarket calls
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+      const today = todayET();
+      const { data: games } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('sport_type', sportType)
+        .gte('game_date', today)
+        .in('status', ['scheduled'])
+        .order('kickoff', { ascending: true })
+        .limit(8); // Cap at 8 to limit Polymarket calls
+
+      if (!games?.length) return { message: 'No upcoming games found.' };
+
+      const results = await Promise.all(
+        games.map(async (game: { home_team_name: string; away_team_name: string; home_team_abbrev: string; away_team_abbrev: string; game_date: string; espn_game_id: string }) => {
+          const cacheKey = buildOddsCacheKey(args.sport, game.home_team_name, game.away_team_name, game.game_date);
+          const cached = oddsCache.get(cacheKey);
+          if (cached) return { game_id: game.espn_game_id, matchup: `${game.away_team_name} @ ${game.home_team_name}`, date: game.game_date, odds: cached };
+
+          if (!checkGlobalBudget('polymarket')) return null; // Skip if budget gone
+
+          const odds = await fetchPolymarketOdds(
+            args.sport, game.home_team_name, game.away_team_name,
+            game.home_team_abbrev, game.away_team_abbrev, game.game_date,
+          );
+          if (odds) oddsCache.set(cacheKey, odds);
+          return {
+            game_id: game.espn_game_id,
+            matchup: `${game.away_team_name} @ ${game.home_team_name}`,
+            date: game.game_date,
+            odds,
+          };
+        }),
+      );
+
+      return results.filter(r => r !== null && r.odds !== null);
+    },
+
+    get_odds_comparison: async (args: { sport: string; game_id: string }) => {
+      const sportType = SPORT_TYPE_MAP[args.sport];
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+
+      const { data: game } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('espn_game_id', args.game_id)
+        .single();
+      if (!game) return { error: 'Game not found' };
+
+      // Cache + budget check
+      const cacheKey = buildOddsCacheKey(args.sport, game.home_team_name, game.away_team_name, game.game_date);
+      let odds = oddsCache.get(cacheKey);
+      if (!odds) {
+        if (!checkGlobalBudget('polymarket')) {
+          return { error: 'Odds service temporarily unavailable.' };
+        }
+        odds = await fetchPolymarketOdds(
+          args.sport, game.home_team_name, game.away_team_name,
+          game.home_team_abbrev, game.away_team_abbrev, game.game_date,
+        );
+        if (odds) oddsCache.set(cacheKey, odds);
+      }
+
+      return {
+        matchup: `${game.away_team_name} @ ${game.home_team_name}`,
+        date: game.game_date,
+        polymarket: odds,
+        source: 'Polymarket prediction markets — reflects real money being wagered by the public',
+      };
+    },
+
+    // ==================== Search ====================
+    search_players: async (args: { query: string; sport?: string }) => {
+      let q = supabase
+        .from('player_cache')
+        .select('*')
+        .ilike('player_name', `%${args.query}%`)
+        .limit(10);
+      if (args.sport) q = q.eq('sport', SPORT_TYPE_MAP[args.sport] || args.sport);
+      const { data, error } = await q;
+      if (error) return { error: error.message };
+      return data;
+    },
+
+    search_teams: async (args: { query: string; sport?: string }) => {
+      const sportType = args.sport ? SPORT_TYPE_MAP[args.sport] : null;
+
+      // Search espn_games_cache for team names (most reliable source)
+      let q = supabase
+        .from('espn_games_cache')
+        .select('sport_type, home_team_id, home_team_name, home_team_abbrev, home_team_record, home_team_logo')
+        .or(`home_team_name.ilike.%${args.query}%,away_team_name.ilike.%${args.query}%`)
+        .order('game_date', { ascending: false })
+        .limit(5);
+      if (sportType) q = q.eq('sport_type', sportType);
+      const { data, error } = await q;
+      if (error) return { error: error.message };
+
+      // Deduplicate teams
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const seen = new Set<string>();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const teams: any[] = [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const game of (data || []) as any[]) {
+        const key = `${game.sport_type}_${game.home_team_id}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          teams.push({
+            sport: game.sport_type,
+            team_id: game.home_team_id,
+            name: game.home_team_name,
+            abbrev: game.home_team_abbrev,
+            record: game.home_team_record,
+            logo: game.home_team_logo,
+          });
+        }
+      }
+      return teams;
+    },
+
+    get_head_to_head: async (args: { sport: string; team_1: string; team_2: string }) => {
+      const sportType = SPORT_TYPE_MAP[args.sport];
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+
+      // Find games where both teams played each other
+      const { data, error } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('sport_type', sportType)
+        .eq('status', 'final')
+        .or(
+          `and(home_team_name.ilike.%${args.team_1}%,away_team_name.ilike.%${args.team_2}%),` +
+          `and(home_team_name.ilike.%${args.team_2}%,away_team_name.ilike.%${args.team_1}%)`
+        )
+        .order('game_date', { ascending: false })
+        .limit(20);
+
+      if (error) return { error: error.message };
+      if (!data?.length) return { message: `No head-to-head matchups found between ${args.team_1} and ${args.team_2} in recent data.` };
+
+      let team1Wins = 0, team2Wins = 0;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const game of data as any[]) {
+        const homeWon = (game.home_score ?? 0) > (game.away_score ?? 0);
+        const homeIsTeam1 = game.home_team_name.toLowerCase().includes(args.team_1.toLowerCase());
+        if ((homeIsTeam1 && homeWon) || (!homeIsTeam1 && !homeWon)) team1Wins++;
+        else team2Wins++;
+      }
+
+      return {
+        team1: args.team_1,
+        team2: args.team_2,
+        matchups: data.length,
+        record: `${args.team_1} leads ${team1Wins}-${team2Wins}`,
+        recentGames: data.slice(0, 10),
+      };
+    },
+
+    get_injuries: async (args: { sport: string; team_id?: string }) => {
+      // Injuries might be in player_cache extra_data or a dedicated table
+      // For now, return what we can from player_cache
+      const sportType = SPORT_TYPE_MAP[args.sport];
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+
+      let q = supabase
+        .from('player_cache')
+        .select('*')
+        .eq('sport', sportType)
+        .not('player_data->injury', 'is', null);
+
+      if (args.team_id) q = q.ilike('player_data->>team_id', args.team_id);
+      const { data, error } = await q.limit(50);
+
+      if (error) return { error: error.message, hint: 'Injury data may not be available in the current sync.' };
+      if (!data?.length) return { message: 'No injury data currently available. Try using web search for the latest injury report.' };
+      return data;
+    },
+
+    // ==================== Broadcast Stats & Win Probability ====================
+    get_broadcast_stats: async (args: { sport: string; team: string }) => {
+      const cacheKey = `broadcast:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const sportType = SPORT_TYPE_MAP[args.sport];
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+      const result = await computeBroadcastStats(supabase, sportType, args.team);
+      if (!result.error) toolResultCache.set(cacheKey, result, getTTLForTool('get_broadcast_stats'));
+      return result;
+    },
+
+    get_win_probability: async (args: { game_id: string; sport: string }) => {
+      const sportType = SPORT_TYPE_MAP[args.sport];
+      if (!sportType) return { error: `Unknown sport: ${args.sport}` };
+
+      const { data: game, error } = await supabase
+        .from('espn_games_cache')
+        .select('*')
+        .eq('sport_type', sportType)
+        .eq('espn_game_id', args.game_id)
+        .single();
+
+      if (error || !game) return { error: 'Game not found' };
+
+      const wp = estimateWinProbability(
+        sportType,
+        game.home_score ?? 0,
+        game.away_score ?? 0,
+        game.period,
+        game.clock,
+        game.status,
+      );
+
+      return {
+        matchup: `${game.away_team_name} @ ${game.home_team_name}`,
+        score: `${game.away_team_name} ${game.away_score ?? 0} - ${game.home_team_name} ${game.home_score ?? 0}`,
+        status: game.status,
+        period: game.period,
+        clock: game.clock,
+        winProbability: wp,
+      };
+    },
+
+    // ==================== Analytics (Splits, Elo, Trends) ====================
+    get_situational_splits: async (args: { sport: string; team: string }) => {
+      const cacheKey = `splits:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await getSituationalSplits(supabase, args.sport, args.team);
+      if (!result.error) toolResultCache.set(cacheKey, result, getTTLForTool('get_situational_splits'));
+      return result;
+    },
+
+    get_elo_ratings: async (args: { sport: string }) => {
+      const cacheKey = `elo:${args.sport}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await getEloRatings(supabase, args.sport);
+      if (!result.error) toolResultCache.set(cacheKey, result, 30 * 60_000); // 30 min — Elo changes slowly
+      return result;
+    },
+
+    predict_matchup: async (args: { sport: string; team_1: string; team_2: string; neutral_site?: boolean }) => {
+      const cacheKey = `predict:${args.sport}:${args.team_1}:${args.team_2}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await predictMatchup(supabase, args.sport, args.team_1, args.team_2, args.neutral_site ?? false);
+      if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+
+    detect_trends: async (args: { sport: string; team: string }) => {
+      const cacheKey = `trends:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await detectTrends(supabase, args.sport, args.team);
+      if (!result.error) toolResultCache.set(cacheKey, result, getTTLForTool('detect_trends'));
+      return result;
+    },
+
+    // ==================== Briefings ====================
+    get_day_briefings: async (args: { sport: string; date?: string }) => {
+      const cacheKey = `briefings:${args.sport}:${args.date || 'today'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await generateDayBriefings(supabase, args.sport, args.date);
+      if (!result.error) toolResultCache.set(cacheKey, result, 10 * 60_000);
+      return result;
+    },
+
+    get_single_briefing: async (args: { sport: string; game_id: string }) => {
+      const cacheKey = `briefing:${args.sport}:${args.game_id}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await generateSingleBriefing(supabase, args.sport, args.game_id);
+      if (!result.error) toolResultCache.set(cacheKey, result, 10 * 60_000);
+      return result;
+    },
+
+    // ==================== Predictions ====================
+    get_prediction_record: async (args: { sport?: string }) => {
+      return getPredictionRecord(supabase, args.sport);
+    },
+
+    // ==================== Aggregated Odds ====================
+    get_aggregated_odds: async (args: { sport: string; date?: string }) => {
+      const cacheKey = `agg_odds:${args.sport}:${args.date || 'today'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await getAggregatedOddsForDay(supabase, args.sport, args.date);
+      if (!result.error) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      return result;
+    },
+
+    // ==================== Daily Digest ====================
+    get_daily_digest: async (args: { sport?: string }) => {
+      if (!args.sport) return getMultiSportDigest(supabase);
+
+      const cacheKey = `digest:${args.sport}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await generateDailyDigest(supabase, args.sport);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 10 * 60_000);
+      return result;
+    },
+
+    // ==================== Comparison & Simulation ====================
+    compare_teams: async (args: { sport: string; team_1: string; team_2: string }) => {
+      const cacheKey = `compare:${args.sport}:${args.team_1}:${args.team_2}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await compareTeams(supabase, args.sport, args.team_1, args.team_2);
+      if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+
+    simulate_season: async (args: { sport: string; simulations?: number }) => {
+      const cacheKey = `sim:${args.sport}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await simulateSeason(supabase, args.sport, args.simulations);
+      if (!result.error) toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
+
+    // ==================== Convince Me ====================
+    convince_me: async (args: { sport: string; team: string; will_win: boolean; opponent?: string }) => {
+      return convinceMe(supabase, args.sport, args.team, args.will_win, args.opponent);
+    },
+  };
+}

@@ -1,4 +1,11 @@
--- Chat queries table for tracking AI assistant usage
+-- Mili AI Sports Intelligence Engine — Database Setup
+-- These tables are used by the Mili chat system.
+-- Game data tables (espn_games_cache, standings_cache, player_cache, fixtures_cache)
+-- are created and populated by the host app's cron sync — not managed here.
+
+-- ============================================================
+-- Chat queries table — tracks AI assistant usage per user
+-- ============================================================
 CREATE TABLE IF NOT EXISTS chat_queries (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -10,24 +17,19 @@ CREATE TABLE IF NOT EXISTS chat_queries (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Index for fast daily count queries per user
-CREATE INDEX idx_chat_queries_user_day
+CREATE INDEX IF NOT EXISTS idx_chat_queries_user_day
   ON chat_queries (user_id, created_at);
 
--- Enable RLS
 ALTER TABLE chat_queries ENABLE ROW LEVEL SECURITY;
 
--- Users can only read their own queries
 CREATE POLICY "Users can read own chat queries"
   ON chat_queries FOR SELECT
   USING (auth.uid() = user_id);
 
--- Users can insert their own queries
 CREATE POLICY "Users can insert own chat queries"
   ON chat_queries FOR INSERT
   WITH CHECK (auth.uid() = user_id);
 
--- Service role can insert on behalf of users (for API route)
 CREATE POLICY "Service role can insert chat queries"
   ON chat_queries FOR INSERT
   TO service_role
@@ -38,14 +40,53 @@ CREATE POLICY "Service role can read chat queries"
   TO service_role
   USING (true);
 
--- Add subscription columns to profiles
+-- ============================================================
+-- Profile extensions — subscription tier tracking
+-- ============================================================
 ALTER TABLE profiles
   ADD COLUMN IF NOT EXISTS subscription_tier TEXT DEFAULT 'free'
     CHECK (subscription_tier IN ('free', 'pro')),
   ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
 
--- Helper function: count today's queries for a user (Eastern Time day boundary)
+-- ============================================================
+-- Prediction tracking — Mili logs and grades its own predictions
+-- ============================================================
+CREATE TABLE IF NOT EXISTS mili_predictions (
+  id TEXT PRIMARY KEY,                          -- e.g. 'nba_401585123'
+  sport TEXT NOT NULL,
+  game_id TEXT NOT NULL,
+  home_team TEXT NOT NULL,
+  away_team TEXT NOT NULL,
+  game_date DATE NOT NULL,
+  predicted_winner TEXT NOT NULL,
+  confidence INTEGER NOT NULL CHECK (confidence BETWEEN 0 AND 100),
+  method TEXT NOT NULL,                         -- 'elo', 'polymarket', 'combined'
+  predicted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Grading (filled in after game completes)
+  actual_winner TEXT,
+  correct BOOLEAN,
+  graded_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_mili_predictions_sport_date
+  ON mili_predictions (sport, game_date);
+
+CREATE INDEX IF NOT EXISTS idx_mili_predictions_ungraded
+  ON mili_predictions (sport) WHERE actual_winner IS NULL;
+
+-- Service role only — users don't interact with predictions directly
+ALTER TABLE mili_predictions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Service role full access to predictions"
+  ON mili_predictions FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+-- ============================================================
+-- Helper: count today's queries for a user (ET day boundary)
+-- ============================================================
 CREATE OR REPLACE FUNCTION get_daily_query_count(p_user_id UUID)
 RETURNS INTEGER AS $$
   SELECT COUNT(*)::INTEGER

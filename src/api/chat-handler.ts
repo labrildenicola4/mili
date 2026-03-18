@@ -1,10 +1,22 @@
 // Mili chat handler - the host app wraps this in its own API route
-// This handles the Gemini function-calling loop and SSE streaming
+// Handles the Gemini function-calling loop with SSE streaming
+// Includes: Google Search grounding, rate limiting, input validation, cost protection
 
 import { getGeminiClient, getSystemPrompt, GEMINI_MODEL, MAX_TOOL_ITERATIONS } from '../lib/gemini';
 import { TOOL_DECLARATIONS, executeToolCall } from '../lib/tools';
 import { TOOL_DISPLAY_NAMES } from '../types';
+import {
+  checkRateLimit,
+  validateChatInput,
+  sanitizeToolArgs,
+  acquireStream,
+  releaseStream,
+  checkGlobalBudget,
+} from '../lib/security';
 import type { Content, Part } from '@google/genai';
+
+export { configureLimits, getLimits, getGlobalBudgetStatus } from '../lib/security';
+export type { RateLimits } from '../lib/security';
 
 export const FREE_DAILY_LIMIT = 5;
 
@@ -28,15 +40,14 @@ interface ChatContext {
 
 /**
  * Handle a Mili chat request. Returns a streaming Response with SSE events.
- * The host app is responsible for auth, rate limit checking, and logging.
  *
- * Usage in host app:
- *   import { handleMiliChat } from '@ball-knowledge/mili';
- *
- *   export async function POST(request: Request) {
- *     // ... auth, rate limit checks ...
- *     return handleMiliChat(await request.json(), { userId, tier, dailyCount, onQueryComplete });
- *   }
+ * Security features:
+ * - Per-user rate limiting (burst + sustained + daily)
+ * - Concurrent stream limiting (max 2 per user)
+ * - Input validation and sanitization
+ * - Tool argument sanitization
+ * - Global API budget protection (Gemini + Polymarket)
+ * - Abuse detection (rapid-fire pattern → auto-flag)
  */
 export function handleMiliChat(
   body: ChatRequest,
@@ -48,29 +59,58 @@ export function handleMiliChat(
     return encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
   }
 
-  // Rate limit check
-  if (context.tier === 'free' && context.dailyCount >= FREE_DAILY_LIMIT) {
+  // ---- Security Layer ----
+
+  // 1. Rate limit check (burst, sustained, daily, abuse detection)
+  const rateResult = checkRateLimit(context.userId, context.tier, context.dailyCount);
+  if (!rateResult.allowed) {
     return new Response(
       JSON.stringify({
         error: 'rate_limited',
-        count: context.dailyCount,
-        limit: FREE_DAILY_LIMIT,
-        message: `You've used all ${FREE_DAILY_LIMIT} free questions today. Upgrade to Pro for unlimited access.`,
+        message: rateResult.reason,
+        retryAfterMs: rateResult.retryAfterMs,
       }),
       { status: 429, headers: { 'Content-Type': 'application/json' } },
     );
   }
 
-  const { message, history = [] } = body;
-
-  if (!message || typeof message !== 'string' || message.trim().length === 0) {
+  // 2. Input validation and sanitization
+  const validation = validateChatInput(body.message, body.history);
+  if (!validation.valid) {
     return new Response(
-      JSON.stringify({ error: 'Message is required' }),
+      JSON.stringify({ error: validation.error }),
       { status: 400, headers: { 'Content-Type': 'application/json' } },
     );
   }
 
-  // Build Gemini contents from conversation history
+  const message = validation.sanitizedMessage!;
+  const history = validation.sanitizedHistory!;
+
+  // 3. Concurrent stream check
+  if (!acquireStream(context.userId)) {
+    return new Response(
+      JSON.stringify({
+        error: 'concurrent_limit',
+        message: 'You already have an active request. Please wait for it to finish.',
+      }),
+      { status: 429, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  // 4. Global Gemini budget check
+  if (!checkGlobalBudget('gemini')) {
+    releaseStream(context.userId);
+    return new Response(
+      JSON.stringify({
+        error: 'budget_exceeded',
+        message: 'Mili is temporarily at capacity. Please try again in a few minutes.',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  // ---- Build Request ----
+
   const contents: Content[] = [];
   for (const msg of history) {
     if (msg.role === 'user') {
@@ -89,21 +129,36 @@ export function handleMiliChat(
         let fullResponse = '';
         let currentContents = [...contents];
         let iterations = 0;
+        let totalToolCalls = 0;
+        const MAX_TOTAL_TOOL_CALLS = 40; // Hard cap on total tool calls per request
+
+        // Send rate limit warning if applicable
+        if (rateResult.warning) {
+          controller.enqueue(sseEvent({ type: 'warning', message: rateResult.warning }));
+        }
 
         while (iterations < MAX_TOOL_ITERATIONS) {
           iterations++;
+
+          // Budget check for each Gemini call in the loop
+          if (iterations > 1 && !checkGlobalBudget('gemini')) {
+            controller.enqueue(sseEvent({ type: 'text', content: '\n\n*[Reached API limit — response may be incomplete]*' }));
+            break;
+          }
 
           const response = await ai.models.generateContentStream({
             model: GEMINI_MODEL,
             contents: currentContents,
             config: {
               systemInstruction: getSystemPrompt(),
-              tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+              tools: [
+                { functionDeclarations: TOOL_DECLARATIONS },
+              ],
             },
           });
 
           let hasFunctionCalls = false;
-          const functionCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+          const functionCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
           const modelParts: Part[] = [];
 
           for await (const chunk of response) {
@@ -113,36 +168,56 @@ export function handleMiliChat(
               if (part.functionCall) {
                 hasFunctionCalls = true;
                 functionCalls.push({
+                  id: part.functionCall.id || '',
                   name: part.functionCall.name!,
                   args: (part.functionCall.args as Record<string, unknown>) || {},
                 });
-                modelParts.push(part);
               }
 
               if (part.text) {
                 fullResponse += part.text;
-                modelParts.push(part);
                 controller.enqueue(sseEvent({ type: 'text', content: part.text }));
               }
+
+              // Push ALL parts (including thoughtSignature) — Gemini 3 requires them
+              modelParts.push(part);
             }
           }
 
           if (!hasFunctionCalls) break;
 
-          // Execute all function calls
+          // Hard cap on total tool calls
+          totalToolCalls += functionCalls.length;
+          if (totalToolCalls > MAX_TOTAL_TOOL_CALLS) {
+            controller.enqueue(sseEvent({ type: 'text', content: '\n\n*[Tool call limit reached]*' }));
+            break;
+          }
+
+          // Execute all function calls in parallel with sanitized args
+          const results = await Promise.all(
+            functionCalls.map(async (fc) => {
+              const displayName = TOOL_DISPLAY_NAMES[fc.name] || fc.name;
+              controller.enqueue(sseEvent({ type: 'tool_call', name: fc.name, displayName }));
+
+              // Sanitize tool arguments
+              const sanitizedArgs = sanitizeToolArgs(fc.name, fc.args);
+              if (!sanitizedArgs) {
+                controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
+                return { id: fc.id, name: fc.name, response: { error: 'Invalid tool arguments' } };
+              }
+
+              toolsUsed.push(fc.name);
+              const result = await executeToolCall(fc.name, sanitizedArgs);
+
+              controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
+              return { id: fc.id, name: fc.name, response: result };
+            }),
+          );
+
           const functionResponseParts: Part[] = [];
-
-          for (const fc of functionCalls) {
-            const displayName = TOOL_DISPLAY_NAMES[fc.name] || fc.name;
-            controller.enqueue(sseEvent({ type: 'tool_call', name: fc.name, displayName }));
-
-            toolsUsed.push(fc.name);
-            const result = await executeToolCall(fc.name, fc.args);
-
-            controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
-
+          for (const r of results) {
             functionResponseParts.push({
-              functionResponse: { name: fc.name, response: result },
+              functionResponse: { id: r.id, name: r.name, response: r.response },
             });
           }
 
@@ -150,7 +225,7 @@ export function handleMiliChat(
           currentContents.push({ role: 'user', parts: functionResponseParts });
         }
 
-        // Log the query via host app callback
+        // Log the query
         if (context.onQueryComplete) {
           try {
             await context.onQueryComplete({
@@ -168,8 +243,22 @@ export function handleMiliChat(
         controller.close();
       } catch (error) {
         console.error('Mili chat stream error:', error);
-        controller.enqueue(sseEvent({ type: 'error', message: 'Something went wrong. Please try again.' }));
+        let errMsg = 'Something went wrong. Please try again.';
+        if (error instanceof Error) {
+          if (error.message.includes('429') || error.message.includes('RESOURCE_EXHAUSTED')) {
+            errMsg = 'Gemini API rate limit hit. Wait a minute and try again, or enable billing on your Google AI key.';
+          } else if (error.message.includes('404') || error.message.includes('not found')) {
+            errMsg = `Model not found: ${GEMINI_MODEL}. Check the model name.`;
+          } else if (error.message.includes('API_KEY') || error.message.includes('401') || error.message.includes('403')) {
+            errMsg = 'Invalid Gemini API key. Check GOOGLE_AI_API_KEY.';
+          } else {
+            errMsg = error.message.substring(0, 200);
+          }
+        }
+        controller.enqueue(sseEvent({ type: 'error', message: errMsg }));
         controller.close();
+      } finally {
+        releaseStream(context.userId);
       }
     },
   });
