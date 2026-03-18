@@ -8,6 +8,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 
 interface TeamData {
   name: string;
+  abbrev: string | null;
+  logo: string | null;
   seed: number | null;
   trs: number | null;
   uvi: number | null;
@@ -47,6 +49,16 @@ const REGIONS = ['East', 'West', 'South', 'Midwest'];
 // Client-side probability
 // ============================================================
 
+// Seed-based priors when profile data is unavailable
+const SEED_WIN_PCT: Record<number, number> = {
+  1: 0.89, 2: 0.85, 3: 0.82, 4: 0.78, 5: 0.74, 6: 0.72, 7: 0.68, 8: 0.64,
+  9: 0.62, 10: 0.58, 11: 0.55, 12: 0.52, 13: 0.48, 14: 0.42, 15: 0.38, 16: 0.30,
+};
+const SEED_TRS: Record<number, number> = {
+  1: 90, 2: 83, 3: 77, 4: 72, 5: 67, 6: 63, 7: 58, 8: 54,
+  9: 50, 10: 47, 11: 43, 12: 40, 13: 37, 14: 33, 15: 28, 16: 22,
+};
+
 function log5(winPctA: number, winPctB: number): number {
   const pA = Math.max(0.01, Math.min(0.99, winPctA));
   const pB = Math.max(0.01, Math.min(0.99, winPctB));
@@ -55,8 +67,10 @@ function log5(winPctA: number, winPctB: number): number {
 
 function computeMatchupProb(a: TeamData | null, b: TeamData | null): { top: number; bottom: number } | null {
   if (!a || !b) return null;
-  const trsA = a.trs ?? 50, trsB = b.trs ?? 50;
-  const wpA = a.winPct ?? 0.5, wpB = b.winPct ?? 0.5;
+  const trsA = a.trs ?? (a.seed ? SEED_TRS[a.seed] ?? 50 : 50);
+  const trsB = b.trs ?? (b.seed ? SEED_TRS[b.seed] ?? 50 : 50);
+  const wpA = a.winPct ?? (a.seed ? SEED_WIN_PCT[a.seed] ?? 0.5 : 0.5);
+  const wpB = b.winPct ?? (b.seed ? SEED_WIN_PCT[b.seed] ?? 0.5 : 0.5);
   const l5 = log5(wpA, wpB);
   const trsBased = 1 / (1 + Math.exp(-(trsA - trsB) / 20));
   const blended = 0.60 * l5 + 0.40 * trsBased;
@@ -152,10 +166,10 @@ export default function BracketPage() {
         const idx = updated.findIndex(m => m.id === `r64_${r}_${i}`);
         if (idx < 0) continue;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const prof = (name: string, seed: number | null): TeamData => { const p = pMap.get(name); return { name, seed, trs: p?.trs ?? null, uvi: p?.uvi ?? null, archetype: p?.archetype ?? null, record: p?.record ?? null, elo: p?.elo ?? null, winPct: p?.metrics?.actualWinPct ?? null }; };
+        const prof = (name: string, seed: number | null, abbrev: string | null, logo: string | null): TeamData => { const p = pMap.get(name); return { name, abbrev, logo, seed, trs: p?.trs ?? null, uvi: p?.uvi ?? null, archetype: p?.archetype ?? null, record: p?.record ?? null, elo: p?.elo ?? null, winPct: p?.metrics?.actualWinPct ?? null }; };
         const hSeed = g.homeSeed ?? 99, aSeed = g.awaySeed ?? 99;
-        if (hSeed <= aSeed) { updated[idx].topTeam = prof(g.homeTeam, g.homeSeed); updated[idx].bottomTeam = prof(g.awayTeam, g.awaySeed); }
-        else { updated[idx].topTeam = prof(g.awayTeam, g.awaySeed); updated[idx].bottomTeam = prof(g.homeTeam, g.homeSeed); }
+        if (hSeed <= aSeed) { updated[idx].topTeam = prof(g.homeTeam, g.homeSeed, g.homeAbbrev, g.homeLogo); updated[idx].bottomTeam = prof(g.awayTeam, g.awaySeed, g.awayAbbrev, g.awayLogo); }
+        else { updated[idx].topTeam = prof(g.awayTeam, g.awaySeed, g.awayAbbrev, g.awayLogo); updated[idx].bottomTeam = prof(g.homeTeam, g.homeSeed, g.homeAbbrev, g.homeLogo); }
         updated[idx].gameId = g.gameId; updated[idx].status = g.status;
         if (g.status === 'final' && g.winner) updated[idx].pick = updated[idx].topTeam?.name === g.winner ? 'top' : 'bottom';
       }
@@ -408,8 +422,12 @@ function TeamSlot({ team, prob, isPicked, isElim, locked, compact, onClick }: {
       {team.seed != null && (
         <span className="font-mono" style={{ fontSize: compact ? 9 : 10, fontWeight: 700, color: 'var(--gold)', width: 16, textAlign: 'center', flexShrink: 0 }}>{team.seed}</span>
       )}
+      {team.logo && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={team.logo} alt="" width={compact ? 16 : 20} height={compact ? 16 : 20} style={{ flexShrink: 0, objectFit: 'contain' }} />
+      )}
       <span style={{ flex: 1, fontSize: compact ? 11 : 12, fontWeight: isPicked ? 600 : 400, color: isPicked ? 'var(--accent)' : 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {team.name}
+        {team.abbrev || team.name}
       </span>
       {prob != null && (
         <span className="font-mono" style={{ fontSize: compact ? 9 : 10, fontWeight: 600, color: prob >= 60 ? 'var(--green)' : prob >= 40 ? 'var(--gold)' : 'var(--red)', flexShrink: 0 }}>{prob}%</span>
@@ -438,7 +456,13 @@ function ChampionBanner({ team }: { team: TeamData | null }) {
   return (
     <div className="glass-card" style={{ padding: '16px 20px', textAlign: 'center', marginTop: 16, background: 'linear-gradient(135deg, rgba(196,163,90,0.08), rgba(100,160,70,0.06))', borderColor: 'rgba(196,163,90,0.2)' }}>
       <p className="font-mono" style={{ fontSize: 9, color: 'var(--gold)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 6 }}>Your Champion</p>
-      <p className="font-display" style={{ fontSize: 24, fontWeight: 600, color: 'var(--text)' }}>{team.seed ? `(${team.seed}) ` : ''}{team.name}</p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        {team.logo && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={team.logo} alt="" width={32} height={32} style={{ objectFit: 'contain' }} />
+        )}
+        <p className="font-display" style={{ fontSize: 24, fontWeight: 600, color: 'var(--text)' }}>{team.seed ? `(${team.seed}) ` : ''}{team.abbrev || team.name}</p>
+      </div>
       {team.trs != null && <p className="font-mono" style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>TRS {team.trs} &middot; {team.archetype}</p>}
     </div>
   );

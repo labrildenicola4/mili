@@ -182,6 +182,10 @@ interface BracketGame {
   awaySeed: number | null;
   homeTeam: string;
   awayTeam: string;
+  homeAbbrev: string | null;
+  awayAbbrev: string | null;
+  homeLogo: string | null;
+  awayLogo: string | null;
   homeScore: number | null;
   awayScore: number | null;
   status: string;
@@ -209,6 +213,10 @@ export async function getMarchMadnessBracket(supabase: SupabaseClient): Promise<
       awaySeed: getSeed(g, false),
       homeTeam: g.home_team_name,
       awayTeam: g.away_team_name,
+      homeAbbrev: g.home_team_abbrev || null,
+      awayAbbrev: g.away_team_abbrev || null,
+      homeLogo: g.home_team_logo || null,
+      awayLogo: g.away_team_logo || null,
       homeScore: g.status === 'final' || g.status === 'in_progress' ? g.home_score : null,
       awayScore: g.status === 'final' || g.status === 'in_progress' ? g.away_score : null,
       status: g.status,
