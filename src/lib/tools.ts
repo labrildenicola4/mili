@@ -634,6 +634,85 @@ const convince_me: FunctionDeclaration = {
 };
 
 // ============================================================
+// March Madness Tool Declarations
+// ============================================================
+
+const get_march_madness_bracket: FunctionDeclaration = {
+  name: 'get_march_madness_bracket',
+  description: 'Get the full March Madness bracket state — all games organized by round, with scores, seeds, winners, and upset flags. Shows completed results, live games, and upcoming matchups. The go-to tool for "how does the bracket look?" questions.',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_march_madness_upsets: FunctionDeclaration = {
+  name: 'get_march_madness_upsets',
+  description: 'Track every upset in the tournament so far — ranked by magnitude with seed performance stats and historical upset rates for context. Shows which seeds are busting brackets.',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_march_madness_cinderellas: FunctionDeclaration = {
+  name: 'get_march_madness_cinderellas',
+  description: 'Track Cinderella teams (seeds 7+) making tournament runs. Shows their path, wins, current round, and whether they\'re still alive. Rates runs as "glass slipper", "legit run", or "all-timer".',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_march_madness_predictions: FunctionDeclaration = {
+  name: 'get_march_madness_predictions',
+  description: 'Get Elo-based predictions for upcoming March Madness games on a given date. All predictions use neutral-site Elo (no home advantage). Flags upset potential as low/sneaky/moderate/high. Identifies the most volatile matchups.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      date: { type: 'string', description: 'Date in YYYY-MM-DD format. Omit for today.' },
+    },
+  },
+};
+
+const get_march_madness_recap: FunctionDeclaration = {
+  name: 'get_march_madness_recap',
+  description: 'Get the daily March Madness recap — completed results with upset flags, live game scores, upcoming tip times, biggest upset, closest game, and biggest blowout for a given day.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      date: { type: 'string', description: 'Date in YYYY-MM-DD format. Omit for today.' },
+    },
+  },
+};
+
+const get_march_madness_stats: FunctionDeclaration = {
+  name: 'get_march_madness_stats',
+  description: 'Get overall tournament statistics — teams remaining, average margin by round, highest scoring games, closest games, and the full list of teams still alive. The big-picture tournament overview.',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_tournament_profiles: FunctionDeclaration = {
+  name: 'get_tournament_profiles',
+  description: 'Get Tournament Readiness Scores (TRS) and Upset Vulnerability Index (UVI) for all tournament teams. Based on 12 years of March Madness data — computes defensive efficiency, strength of schedule, consistency, tempo, close-game luck, and classifies teams into archetypes: Buzzsaw, Fortress, Grinder, Chaos Agent, Fraudulent Favorite, Mid-Major Darling, or Balanced. Also compares each team to historical Sweet 16/Elite 8/Final Four/Champion profiles.',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_team_tournament_profile: FunctionDeclaration = {
+  name: 'get_team_tournament_profile',
+  description: 'Get a specific team\'s full tournament profile — TRS score, UVI, archetype, historical ceiling comparison, raw metrics, and projected tournament wins. Use for "how does [team] profile for March Madness?" questions.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team: { type: 'string', description: 'Team name (e.g. "Duke", "Gonzaga", "Houston")' },
+    },
+    required: ['team'],
+  },
+};
+
+const simulate_bracket: FunctionDeclaration = {
+  name: 'simulate_bracket',
+  description: 'Run a Monte Carlo simulation of the remaining March Madness bracket using TRS-adjusted Log5 probabilities. Returns championship odds, Final Four odds, Sweet 16 odds, and expected additional wins for every team. More sophisticated than seed-based or raw Elo projections.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      simulations: { type: 'number', description: 'Number of simulations (default 1000, max 2000). More = more accurate.' },
+    },
+  },
+};
+
+// ============================================================
 // Export all declarations
 // ============================================================
 
@@ -668,6 +747,11 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   compare_teams, simulate_season,
   // Convince Me
   convince_me,
+  // March Madness
+  get_march_madness_bracket, get_march_madness_upsets, get_march_madness_cinderellas,
+  get_march_madness_predictions, get_march_madness_recap, get_march_madness_stats,
+  // Tournament Analytics
+  get_tournament_profiles, get_team_tournament_profile, simulate_bracket,
 ];
 
 // ============================================================

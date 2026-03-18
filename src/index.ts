@@ -44,6 +44,19 @@ export { compareTeams, simulateSeason } from './lib/comparison';
 // Convince Me
 export { convinceMe } from './lib/convince-me';
 
+// March Madness
+export {
+  getMarchMadnessBracket, getMarchMadnessUpsets, getCinderellaTracker,
+  getMarchMadnessPredictions, getMarchMadnessRecap, getMarchMadnessStats,
+} from './lib/march-madness';
+
+// Tournament Analytics
+export {
+  buildTournamentProfiles, getTeamTournamentProfile, simulateBracket,
+  log5Probability, trsAdjustedProbability,
+  ARCHETYPE_PROFILES, HISTORICAL_BASELINES, HISTORICAL_SEED_WIN_RATES, AVG_TOURNAMENT_WINS_BY_SEED,
+} from './lib/tournament-profile';
+
 // Types
 export type {
   ChatMessage,

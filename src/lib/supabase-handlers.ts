@@ -19,6 +19,11 @@ import { getAggregatedOddsForDay } from './odds-aggregator';
 import { generateDailyDigest, getMultiSportDigest } from './daily-digest';
 import { compareTeams, simulateSeason } from './comparison';
 import { convinceMe } from './convince-me';
+import {
+  getMarchMadnessBracket, getMarchMadnessUpsets, getCinderellaTracker,
+  getMarchMadnessPredictions, getMarchMadnessRecap, getMarchMadnessStats,
+} from './march-madness';
+import { buildTournamentProfiles, getTeamTournamentProfile, simulateBracket } from './tournament-profile';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
@@ -995,6 +1000,89 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
     // ==================== Convince Me ====================
     convince_me: async (args: { sport: string; team: string; will_win: boolean; opponent?: string }) => {
       return convinceMe(supabase, args.sport, args.team, args.will_win, args.opponent);
+    },
+
+    // ==================== March Madness ====================
+    get_march_madness_bracket: async () => {
+      const cacheKey = 'mm:bracket';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getMarchMadnessBracket(supabase);
+      if (!result.error) toolResultCache.set(cacheKey, result, 2 * 60_000); // 2 min — tournament moves fast
+      return result;
+    },
+
+    get_march_madness_upsets: async () => {
+      const cacheKey = 'mm:upsets';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getMarchMadnessUpsets(supabase);
+      if (!result.error) toolResultCache.set(cacheKey, result, 2 * 60_000);
+      return result;
+    },
+
+    get_march_madness_cinderellas: async () => {
+      const cacheKey = 'mm:cinderellas';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getCinderellaTracker(supabase);
+      if (!result.error) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      return result;
+    },
+
+    get_march_madness_predictions: async (args: { date?: string }) => {
+      const cacheKey = `mm:predictions:${args.date || 'today'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getMarchMadnessPredictions(supabase, args.date);
+      if (!result.error) toolResultCache.set(cacheKey, result, 10 * 60_000);
+      return result;
+    },
+
+    get_march_madness_recap: async (args: { date?: string }) => {
+      const cacheKey = `mm:recap:${args.date || 'today'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getMarchMadnessRecap(supabase, args.date);
+      if (!result.error) toolResultCache.set(cacheKey, result, 2 * 60_000);
+      return result;
+    },
+
+    get_march_madness_stats: async () => {
+      const cacheKey = 'mm:stats';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getMarchMadnessStats(supabase);
+      if (!result.error) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      return result;
+    },
+
+    // ==================== Tournament Analytics ====================
+    get_tournament_profiles: async () => {
+      const cacheKey = 'mm:profiles';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await buildTournamentProfiles(supabase);
+      if (!result.error) toolResultCache.set(cacheKey, result, 30 * 60_000); // 30 min — profiles change slowly
+      return result;
+    },
+
+    get_team_tournament_profile: async (args: { team: string }) => {
+      const cacheKey = `mm:profile:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await getTeamTournamentProfile(supabase, args.team);
+      if (!result.error) toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
+
+    simulate_bracket: async (args: { simulations?: number }) => {
+      const cacheKey = `mm:sim:${args.simulations || 1000}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+      const result = await simulateBracket(supabase, args.simulations);
+      if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
     },
   };
 }

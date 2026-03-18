@@ -120,6 +120,17 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   simulate_season: 'simulating season',
   // Convince Me
   convince_me: 'building the case',
+  // March Madness
+  get_march_madness_bracket: 'loading bracket',
+  get_march_madness_upsets: 'tracking upsets',
+  get_march_madness_cinderellas: 'finding Cinderellas',
+  get_march_madness_predictions: 'predicting tournament games',
+  get_march_madness_recap: 'recapping the day',
+  get_march_madness_stats: 'tournament overview',
+  // Tournament Analytics
+  get_tournament_profiles: 'profiling tournament teams',
+  get_team_tournament_profile: 'building team profile',
+  simulate_bracket: 'simulating the bracket',
 };
 
 // Theme interface - Mili accepts this from the host app

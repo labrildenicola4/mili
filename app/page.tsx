@@ -275,6 +275,43 @@ export default function MiliTestApp() {
               Scores, stats, odds, tactics, predictions, comparisons, and trends across every major sport.
             </p>
 
+            {/* March Madness Mode Button */}
+            <a
+              href="/bracket"
+              className="glass-card"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '12px 24px',
+                marginBottom: 28,
+                textDecoration: 'none',
+                cursor: 'pointer',
+                borderColor: 'rgba(196, 163, 90, 0.25)',
+                background: 'linear-gradient(135deg, rgba(196, 163, 90, 0.06), rgba(100, 160, 70, 0.04))',
+                transition: 'all 0.3s ease',
+              }}
+              onMouseOver={e => {
+                e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.4)';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }}
+              onMouseOut={e => {
+                e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.25)';
+                e.currentTarget.style.transform = 'scale(1)';
+              }}
+            >
+              <span style={{ fontSize: 20 }}>&#127942;</span>
+              <div style={{ textAlign: 'left' }}>
+                <p className="font-display" style={{ fontSize: 15, fontWeight: 600, color: 'var(--gold)' }}>
+                  March Madness Mode
+                </p>
+                <p className="font-mono" style={{ fontSize: 9, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                  Interactive bracket with TRS probabilities
+                </p>
+              </div>
+              <span style={{ color: 'var(--gold)', fontSize: 14, marginLeft: 4 }}>&#8594;</span>
+            </a>
+
             {/* Suggested query pills */}
             <div style={{
               display: 'flex',
