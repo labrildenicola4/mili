@@ -24,27 +24,27 @@ interface Matchup {
   topTeam: TeamData | null;
   bottomTeam: TeamData | null;
   pick: 'top' | 'bottom' | null;
-  topSource: string | null;   // matchup ID that feeds top slot
-  bottomSource: string | null; // matchup ID that feeds bottom slot
+  topSource: string | null;
+  bottomSource: string | null;
   gameId: string | null;
-  status: string; // 'final', 'scheduled', 'in_progress', 'pick'
+  status: string;
 }
 
 interface AggregateScore {
-  bracketProbability: number;  // product of all pick probabilities
-  expectedPoints: number;      // ESPN scoring weighted
-  chalkPct: number;            // % picks that are favorites
+  bracketProbability: number;
+  expectedPoints: number;
+  chalkPct: number;
   picksMade: number;
   totalGames: number;
 }
 
-// Round labels
 const ROUND_NAMES = ['Round of 64', 'Round of 32', 'Sweet 16', 'Elite 8', 'Final Four', 'Championship'];
-const ROUND_POINTS = [10, 20, 40, 80, 160, 320]; // ESPN bracket scoring
+const ROUND_NAMES_SHORT = ['R64', 'R32', 'S16', 'E8', 'F4', 'CHAMP'];
+const ROUND_POINTS = [10, 20, 40, 80, 160, 320];
 const REGIONS = ['East', 'West', 'South', 'Midwest'];
 
 // ============================================================
-// Client-side Log5 probability
+// Client-side probability
 // ============================================================
 
 function log5(winPctA: number, winPctB: number): number {
@@ -53,146 +53,41 @@ function log5(winPctA: number, winPctB: number): number {
   return (pA - pA * pB) / (pA + pB - 2 * pA * pB);
 }
 
-function computeMatchupProb(teamA: TeamData | null, teamB: TeamData | null): { top: number; bottom: number } | null {
-  if (!teamA || !teamB) return null;
-
-  // TRS-adjusted Log5
-  const trsA = teamA.trs ?? 50;
-  const trsB = teamB.trs ?? 50;
-  const winPctA = teamA.winPct ?? 0.5;
-  const winPctB = teamB.winPct ?? 0.5;
-
-  const l5 = log5(winPctA, winPctB);
-  const trsDiff = (trsA - trsB) / 20;
-  const trsBased = 1 / (1 + Math.exp(-trsDiff));
+function computeMatchupProb(a: TeamData | null, b: TeamData | null): { top: number; bottom: number } | null {
+  if (!a || !b) return null;
+  const trsA = a.trs ?? 50, trsB = b.trs ?? 50;
+  const wpA = a.winPct ?? 0.5, wpB = b.winPct ?? 0.5;
+  const l5 = log5(wpA, wpB);
+  const trsBased = 1 / (1 + Math.exp(-(trsA - trsB) / 20));
   const blended = 0.60 * l5 + 0.40 * trsBased;
-
-  return {
-    top: Math.round(blended * 1000) / 10,
-    bottom: Math.round((1 - blended) * 1000) / 10,
-  };
+  return { top: Math.round(blended * 1000) / 10, bottom: Math.round((1 - blended) * 1000) / 10 };
 }
 
 // ============================================================
-// Build initial bracket structure (64-team, 4 regions)
+// Build bracket structure
 // ============================================================
 
 function buildEmptyBracket(): Matchup[] {
   const matchups: Matchup[] = [];
-  const SEED_MATCHUPS = [[1, 16], [8, 9], [5, 12], [4, 13], [6, 11], [3, 14], [7, 10], [2, 15]];
 
   for (const region of REGIONS) {
     const r = region.toLowerCase();
-
-    // Round of 64 (8 games per region)
-    for (let i = 0; i < 8; i++) {
-      matchups.push({
-        id: `r64_${r}_${i}`,
-        round: 0,
-        region,
-        topTeam: null,
-        bottomTeam: null,
-        pick: null,
-        topSource: null,
-        bottomSource: null,
-        gameId: null,
-        status: 'scheduled',
-      });
-    }
-
-    // Round of 32 (4 games per region)
-    for (let i = 0; i < 4; i++) {
-      matchups.push({
-        id: `r32_${r}_${i}`,
-        round: 1,
-        region,
-        topTeam: null,
-        bottomTeam: null,
-        pick: null,
-        topSource: `r64_${r}_${i * 2}`,
-        bottomSource: `r64_${r}_${i * 2 + 1}`,
-        gameId: null,
-        status: 'scheduled',
-      });
-    }
-
-    // Sweet 16 (2 per region)
-    for (let i = 0; i < 2; i++) {
-      matchups.push({
-        id: `s16_${r}_${i}`,
-        round: 2,
-        region,
-        topTeam: null,
-        bottomTeam: null,
-        pick: null,
-        topSource: `r32_${r}_${i * 2}`,
-        bottomSource: `r32_${r}_${i * 2 + 1}`,
-        gameId: null,
-        status: 'scheduled',
-      });
-    }
-
-    // Elite 8 (1 per region)
-    matchups.push({
-      id: `e8_${r}_0`,
-      round: 3,
-      region,
-      topTeam: null,
-      bottomTeam: null,
-      pick: null,
-      topSource: `s16_${r}_0`,
-      bottomSource: `s16_${r}_1`,
-      gameId: null,
-      status: 'scheduled',
-    });
+    for (let i = 0; i < 8; i++) matchups.push({ id: `r64_${r}_${i}`, round: 0, region, topTeam: null, bottomTeam: null, pick: null, topSource: null, bottomSource: null, gameId: null, status: 'scheduled' });
+    for (let i = 0; i < 4; i++) matchups.push({ id: `r32_${r}_${i}`, round: 1, region, topTeam: null, bottomTeam: null, pick: null, topSource: `r64_${r}_${i * 2}`, bottomSource: `r64_${r}_${i * 2 + 1}`, gameId: null, status: 'scheduled' });
+    for (let i = 0; i < 2; i++) matchups.push({ id: `s16_${r}_${i}`, round: 2, region, topTeam: null, bottomTeam: null, pick: null, topSource: `r32_${r}_${i * 2}`, bottomSource: `r32_${r}_${i * 2 + 1}`, gameId: null, status: 'scheduled' });
+    matchups.push({ id: `e8_${r}_0`, round: 3, region, topTeam: null, bottomTeam: null, pick: null, topSource: `s16_${r}_0`, bottomSource: `s16_${r}_1`, gameId: null, status: 'scheduled' });
   }
 
-  // Final Four (2 games)
-  const regionKeys = REGIONS.map(r => r.toLowerCase());
-  matchups.push({
-    id: 'f4_0',
-    round: 4,
-    region: 'Final Four',
-    topTeam: null,
-    bottomTeam: null,
-    pick: null,
-    topSource: `e8_${regionKeys[0]}_0`, // East vs West winners
-    bottomSource: `e8_${regionKeys[1]}_0`,
-    gameId: null,
-    status: 'scheduled',
-  });
-  matchups.push({
-    id: 'f4_1',
-    round: 4,
-    region: 'Final Four',
-    topTeam: null,
-    bottomTeam: null,
-    pick: null,
-    topSource: `e8_${regionKeys[2]}_0`, // South vs Midwest winners
-    bottomSource: `e8_${regionKeys[3]}_0`,
-    gameId: null,
-    status: 'scheduled',
-  });
-
-  // Championship
-  matchups.push({
-    id: 'champ_0',
-    round: 5,
-    region: 'Championship',
-    topTeam: null,
-    bottomTeam: null,
-    pick: null,
-    topSource: 'f4_0',
-    bottomSource: 'f4_1',
-    gameId: null,
-    status: 'scheduled',
-  });
+  const rk = REGIONS.map(r => r.toLowerCase());
+  matchups.push({ id: 'f4_0', round: 4, region: 'Final Four', topTeam: null, bottomTeam: null, pick: null, topSource: `e8_${rk[0]}_0`, bottomSource: `e8_${rk[1]}_0`, gameId: null, status: 'scheduled' });
+  matchups.push({ id: 'f4_1', round: 4, region: 'Final Four', topTeam: null, bottomTeam: null, pick: null, topSource: `e8_${rk[2]}_0`, bottomSource: `e8_${rk[3]}_0`, gameId: null, status: 'scheduled' });
+  matchups.push({ id: 'champ_0', round: 5, region: 'Championship', topTeam: null, bottomTeam: null, pick: null, topSource: 'f4_0', bottomSource: 'f4_1', gameId: null, status: 'scheduled' });
 
   return matchups;
 }
 
 // ============================================================
-// Main component
+// Main Page
 // ============================================================
 
 export default function BracketPage() {
@@ -201,87 +96,54 @@ export default function BracketPage() {
   const [error, setError] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [profileMap, setProfileMap] = useState<Map<string, any>>(new Map());
-  const [activeRegion, setActiveRegion] = useState<string>('all');
+  const [activeRegion, setActiveRegion] = useState<string>('East');
 
-  // Fetch bracket data
   useEffect(() => {
     async function load() {
       try {
         const res = await fetch('/api/bracket');
         const data = await res.json();
-        if (data.error) {
-          setError(data.error);
-          setLoading(false);
-          return;
-        }
+        if (data.error) { setError(data.error); setLoading(false); return; }
 
-        // Build profile lookup
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const pMap = new Map<string, any>();
-        if (data.profiles?.topProfiles) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          for (const p of data.profiles.topProfiles) pMap.set(p.team, p);
-        }
-        if (data.profiles?.upsetVulnerable) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          for (const p of data.profiles.upsetVulnerable) {
-            if (!pMap.has(p.team)) pMap.set(p.team, p);
-          }
-        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const p of (data.profiles?.topProfiles || []) as any[]) pMap.set(p.team, p);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const p of (data.profiles?.upsetVulnerable || []) as any[]) { if (!pMap.has(p.team)) pMap.set(p.team, p); }
         setProfileMap(pMap);
 
-        // Populate bracket from API data
         if (data.bracket?.rounds) {
           setMatchups(prev => populateFromAPI(prev, data.bracket, pMap));
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load bracket');
-      } finally {
-        setLoading(false);
-      }
+      } finally { setLoading(false); }
     }
     load();
   }, []);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function populateFromAPI(current: Matchup[], bracket: any, pMap: Map<string, any>): Matchup[] {
-    const updated = [...current];
-
-    // Map API bracket games into our structure
-    // API returns games grouped by round name
-    const roundMap: Record<string, number> = {
-      'First Four': -1, 'Round of 64': 0, 'Round of 32': 1,
-      'Sweet 16': 2, 'Elite 8': 3, 'Final Four': 4, 'Championship': 5,
-    };
+    const updated = current.map(m => ({ ...m }));
+    const roundMap: Record<string, number> = { 'First Four': -1, 'Round of 64': 0, 'Round of 32': 1, 'Sweet 16': 2, 'Elite 8': 3, 'Final Four': 4, 'Championship': 5 };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const allGames: any[] = [];
     for (const [roundName, games] of Object.entries(bracket.rounds || {})) {
-      const roundNum = roundMap[roundName];
-      if (roundNum == null || roundNum < 0) continue;
+      const rn = roundMap[roundName]; if (rn == null || rn < 0) continue;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      for (const g of games as any[]) {
-        allGames.push({ ...g, roundNum });
-      }
+      for (const g of games as any[]) allGames.push({ ...g, roundNum: rn });
     }
 
-    // For R64 games, try to match by region and seed ordering
     const r64Games = allGames.filter(g => g.roundNum === 0);
-
-    // Group R64 games by region (if available) or distribute evenly
     const regionBuckets: Record<string, typeof r64Games> = { east: [], west: [], south: [], midwest: [] };
     for (const g of r64Games) {
       const reg = (g.region || '').toLowerCase();
-      if (regionBuckets[reg]) {
-        regionBuckets[reg].push(g);
-      } else {
-        // Distribute to smallest bucket
-        const smallest = Object.entries(regionBuckets).sort((a, b) => a[1].length - b[1].length)[0][0];
-        regionBuckets[smallest].push(g);
-      }
+      if (regionBuckets[reg]) regionBuckets[reg].push(g);
+      else { const s = Object.entries(regionBuckets).sort((a, b) => a[1].length - b[1].length)[0][0]; regionBuckets[s].push(g); }
     }
 
-    // Populate R64 matchups
     for (const region of REGIONS) {
       const r = region.toLowerCase();
       const games = regionBuckets[r] || [];
@@ -289,329 +151,170 @@ export default function BracketPage() {
         const g = games[i];
         const idx = updated.findIndex(m => m.id === `r64_${r}_${i}`);
         if (idx < 0) continue;
-
-        const profile = (name: string): TeamData => {
-          const p = pMap.get(name);
-          return {
-            name,
-            seed: g.homeSeed ?? g.awaySeed ?? null,
-            trs: p?.trs ?? null,
-            uvi: p?.uvi ?? null,
-            archetype: p?.archetype ?? null,
-            record: p?.record ?? null,
-            elo: p?.elo ?? null,
-            winPct: p?.metrics?.actualWinPct ?? null,
-          };
-        };
-
-        // Top team = lower seed (better), bottom = higher seed
-        const homeSeed = g.homeSeed ?? 99;
-        const awaySeed = g.awaySeed ?? 99;
-        const homeTeam = profile(g.homeTeam);
-        homeTeam.seed = g.homeSeed;
-        const awayTeam = profile(g.awayTeam);
-        awayTeam.seed = g.awaySeed;
-
-        if (homeSeed <= awaySeed) {
-          updated[idx].topTeam = homeTeam;
-          updated[idx].bottomTeam = awayTeam;
-        } else {
-          updated[idx].topTeam = awayTeam;
-          updated[idx].bottomTeam = homeTeam;
-        }
-
-        updated[idx].gameId = g.gameId;
-        updated[idx].status = g.status;
-
-        // Auto-fill completed game picks
-        if (g.status === 'final' && g.winner) {
-          const winnerIsTop = updated[idx].topTeam?.name === g.winner;
-          updated[idx].pick = winnerIsTop ? 'top' : 'bottom';
-        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const prof = (name: string, seed: number | null): TeamData => { const p = pMap.get(name); return { name, seed, trs: p?.trs ?? null, uvi: p?.uvi ?? null, archetype: p?.archetype ?? null, record: p?.record ?? null, elo: p?.elo ?? null, winPct: p?.metrics?.actualWinPct ?? null }; };
+        const hSeed = g.homeSeed ?? 99, aSeed = g.awaySeed ?? 99;
+        if (hSeed <= aSeed) { updated[idx].topTeam = prof(g.homeTeam, g.homeSeed); updated[idx].bottomTeam = prof(g.awayTeam, g.awaySeed); }
+        else { updated[idx].topTeam = prof(g.awayTeam, g.awaySeed); updated[idx].bottomTeam = prof(g.homeTeam, g.homeSeed); }
+        updated[idx].gameId = g.gameId; updated[idx].status = g.status;
+        if (g.status === 'final' && g.winner) updated[idx].pick = updated[idx].topTeam?.name === g.winner ? 'top' : 'bottom';
       }
     }
 
-    // Cascade completed picks forward
-    cascadeAllPicks(updated);
-
+    // Cascade completed
+    for (let round = 0; round <= 5; round++) {
+      for (const m of updated.filter(x => x.round === round && x.pick)) {
+        const winner = m.pick === 'top' ? m.topTeam : m.bottomTeam;
+        if (!winner) continue;
+        const ds = updated.find(d => d.topSource === m.id || d.bottomSource === m.id);
+        if (!ds) continue;
+        if (ds.topSource === m.id) ds.topTeam = { ...winner }; else ds.bottomTeam = { ...winner };
+      }
+    }
     return updated;
   }
 
-  function cascadeAllPicks(matchupList: Matchup[]) {
-    // Process rounds in order, cascading picks forward
-    for (let round = 0; round <= 5; round++) {
-      const roundMatchups = matchupList.filter(m => m.round === round);
-      for (const m of roundMatchups) {
-        if (m.pick) {
-          const winner = m.pick === 'top' ? m.topTeam : m.bottomTeam;
-          if (!winner) continue;
-
-          // Find the matchup this feeds into
-          const downstream = matchupList.find(d =>
-            d.topSource === m.id || d.bottomSource === m.id
-          );
-          if (!downstream) continue;
-
-          if (downstream.topSource === m.id) {
-            downstream.topTeam = { ...winner };
-          } else {
-            downstream.bottomTeam = { ...winner };
-          }
-        }
-      }
-    }
-  }
-
-  // Handle user pick
   const makePick = useCallback((matchupId: string, pick: 'top' | 'bottom') => {
     setMatchups(prev => {
       const updated = prev.map(m => ({ ...m }));
       const idx = updated.findIndex(m => m.id === matchupId);
       if (idx < 0) return prev;
-
       const matchup = updated[idx];
-
-      // Don't allow changing completed game results
       if (matchup.status === 'final') return prev;
 
-      // If changing an existing pick, clear downstream picks
-      if (matchup.pick !== null && matchup.pick !== pick) {
-        clearDownstream(updated, matchupId);
-      }
-
+      if (matchup.pick !== null && matchup.pick !== pick) clearDownstream(updated, matchupId);
       matchup.pick = pick;
       matchup.status = 'pick';
       const winner = pick === 'top' ? matchup.topTeam : matchup.bottomTeam;
-
       if (winner) {
-        // Find downstream matchup and populate
-        const downstream = updated.find(d => d.topSource === matchupId || d.bottomSource === matchupId);
-        if (downstream) {
-          if (downstream.topSource === matchupId) {
-            downstream.topTeam = { ...winner };
-          } else {
-            downstream.bottomTeam = { ...winner };
-          }
-        }
+        const ds = updated.find(d => d.topSource === matchupId || d.bottomSource === matchupId);
+        if (ds) { if (ds.topSource === matchupId) ds.topTeam = { ...winner }; else ds.bottomTeam = { ...winner }; }
       }
-
       return updated;
     });
   }, []);
 
-  function clearDownstream(matchupList: Matchup[], sourceId: string) {
-    // Find all matchups that depend on this source and clear them
-    const downstream = matchupList.find(m => m.topSource === sourceId || m.bottomSource === sourceId);
-    if (!downstream) return;
-
-    // Clear the team that came from this source
-    if (downstream.topSource === sourceId) {
-      downstream.topTeam = null;
-    } else {
-      downstream.bottomTeam = null;
-    }
-
-    // Clear pick if it exists
-    if (downstream.pick) {
-      downstream.pick = null;
-      downstream.status = 'scheduled';
-      // Recurse
-      clearDownstream(matchupList, downstream.id);
-    }
+  function clearDownstream(list: Matchup[], srcId: string) {
+    const ds = list.find(m => m.topSource === srcId || m.bottomSource === srcId);
+    if (!ds) return;
+    if (ds.topSource === srcId) ds.topTeam = null; else ds.bottomTeam = null;
+    if (ds.pick) { ds.pick = null; ds.status = 'scheduled'; clearDownstream(list, ds.id); }
   }
 
-  // Compute aggregate scores
   const aggregate = useMemo((): AggregateScore => {
-    let bracketProbability = 1;
-    let expectedPoints = 0;
-    let chalkPicks = 0;
-    let picksMade = 0;
-    const totalGames = matchups.filter(m => m.topTeam && m.bottomTeam).length;
-
+    let prob = 1, pts = 0, chalk = 0, picks = 0;
     for (const m of matchups) {
       if (!m.pick || !m.topTeam || !m.bottomTeam) continue;
-      picksMade++;
-
-      const prob = computeMatchupProb(m.topTeam, m.bottomTeam);
-      if (prob) {
-        const pickProb = (m.pick === 'top' ? prob.top : prob.bottom) / 100;
-        bracketProbability *= pickProb;
-        expectedPoints += ROUND_POINTS[m.round] * pickProb;
-
-        // Chalk = picked the favorite
-        if ((m.pick === 'top' && prob.top >= 50) || (m.pick === 'bottom' && prob.bottom >= 50)) {
-          chalkPicks++;
-        }
+      picks++;
+      const p = computeMatchupProb(m.topTeam, m.bottomTeam);
+      if (p) {
+        const pp = (m.pick === 'top' ? p.top : p.bottom) / 100;
+        prob *= pp; pts += ROUND_POINTS[m.round] * pp;
+        if ((m.pick === 'top' && p.top >= 50) || (m.pick === 'bottom' && p.bottom >= 50)) chalk++;
       }
     }
-
-    return {
-      bracketProbability: picksMade > 0 ? bracketProbability * 100 : 0,
-      expectedPoints: Math.round(expectedPoints),
-      chalkPct: picksMade > 0 ? Math.round((chalkPicks / picksMade) * 100) : 0,
-      picksMade,
-      totalGames: Math.max(totalGames, 63),
-    };
+    return { bracketProbability: picks > 0 ? prob * 100 : 0, expectedPoints: Math.round(pts), chalkPct: picks > 0 ? Math.round((chalk / picks) * 100) : 0, picksMade: picks, totalGames: 63 };
   }, [matchups]);
 
-  // Filter matchups by region
-  const filteredMatchups = useMemo(() => {
-    if (activeRegion === 'all') return matchups;
-    if (activeRegion === 'final') return matchups.filter(m => m.round >= 4);
-    return matchups.filter(m => m.region.toLowerCase() === activeRegion.toLowerCase() && m.round <= 3);
-  }, [matchups, activeRegion]);
+  // Get matchups for a specific region (rounds 0-3) or final four (rounds 4-5)
+  const getRegionMatchups = useCallback((region: string) => {
+    if (region === 'Final Four') return matchups.filter(m => m.round >= 4);
+    return matchups.filter(m => m.region === region && m.round <= 3);
+  }, [matchups]);
 
-  // Group by round
-  const groupedByRound = useMemo(() => {
-    const groups: Record<number, Matchup[]> = {};
-    for (const m of filteredMatchups) {
-      if (!groups[m.round]) groups[m.round] = [];
-      groups[m.round].push(m);
-    }
-    return groups;
-  }, [filteredMatchups]);
+  const regionMatchups = useMemo(() => getRegionMatchups(activeRegion), [getRegionMatchups, activeRegion]);
 
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', maxWidth: 900, margin: '0 auto', justifyContent: 'center', alignItems: 'center' }}>
-        <LoadingSpinner />
-        <p style={{ color: 'var(--text-secondary)', marginTop: 16, fontSize: 14 }}>Loading bracket data...</p>
-      </div>
-    );
-  }
+  // Group by round for horizontal layout
+  const roundColumns = useMemo(() => {
+    const cols: Record<number, Matchup[]> = {};
+    for (const m of regionMatchups) { if (!cols[m.round]) cols[m.round] = []; cols[m.round].push(m); }
+    return Object.entries(cols).sort(([a], [b]) => Number(a) - Number(b));
+  }, [regionMatchups]);
+
+  if (loading) return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', maxWidth: 1200, margin: '0 auto', justifyContent: 'center', alignItems: 'center' }}>
+      <LoadingSpinner />
+      <p style={{ color: 'var(--text-secondary)', marginTop: 16, fontSize: 14 }}>Loading bracket...</p>
+    </div>
+  );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', maxWidth: 900, margin: '0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', maxWidth: 1200, margin: '0 auto' }}>
       {/* Header */}
-      <header className="glass-header" style={{
-        position: 'sticky', top: 0, zIndex: 50,
-        padding: '12px 20px',
-        display: 'flex', alignItems: 'center', gap: 14,
-      }}>
-        <a href="/" style={{
-          width: 32, height: 32, borderRadius: 10,
-          border: '1px solid rgba(120, 160, 100, 0.1)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          color: 'var(--text)', textDecoration: 'none', fontSize: 16,
-        }}>
-          &#8592;
-        </a>
+      <header className="glass-header" style={{ position: 'sticky', top: 0, zIndex: 50, padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <a href="/" style={{ width: 30, height: 30, borderRadius: 8, border: '1px solid rgba(120,160,100,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text)', textDecoration: 'none', fontSize: 14 }}>&#8592;</a>
         <div style={{ flex: 1 }}>
-          <h1 className="font-display" style={{ fontSize: 20, fontWeight: 600, letterSpacing: '0.02em' }}>
-            March Madness Bracket
-          </h1>
-          <p className="font-mono" style={{ fontSize: 9, color: 'var(--text-secondary)', letterSpacing: '0.08em', textTransform: 'uppercase', marginTop: 1 }}>
-            TRS-Adjusted Probabilities
-          </p>
+          <h1 className="font-display" style={{ fontSize: 18, fontWeight: 600, letterSpacing: '0.02em' }}>March Madness Bracket</h1>
         </div>
-        <div className="glass-badge" style={{ color: 'var(--gold)' }}>
-          {aggregate.picksMade}/{aggregate.totalGames} picks
-        </div>
+        <div className="glass-badge" style={{ color: 'var(--gold)', fontSize: 11 }}>{aggregate.picksMade}/63</div>
       </header>
 
-      {/* Aggregate Scores Bar */}
-      <div style={{ padding: '12px 16px 0' }}>
-        <div className="glass-card" style={{ padding: '14px 18px', display: 'flex', gap: 2, justifyContent: 'space-between' }}>
-          <AggregateItem
-            label="Bracket Score"
-            value={aggregate.bracketProbability < 0.001 && aggregate.picksMade > 5
-              ? `${aggregate.bracketProbability.toExponential(1)}%`
-              : `${aggregate.bracketProbability.toFixed(aggregate.bracketProbability < 1 ? 3 : 1)}%`
-            }
-            sublabel="probability"
-            color="var(--gold)"
-          />
-          <Divider />
-          <AggregateItem
-            label="Exp. Points"
-            value={`${aggregate.expectedPoints}`}
-            sublabel={`of ${ROUND_POINTS.reduce((a, b) => a + b, 0) * 2} max`}
-            color="var(--accent)"
-          />
-          <Divider />
-          <AggregateItem
-            label="Chalk"
-            value={`${aggregate.chalkPct}%`}
-            sublabel={aggregate.chalkPct > 80 ? 'playing safe' : aggregate.chalkPct > 50 ? 'balanced' : 'chaos mode'}
-            color={aggregate.chalkPct > 70 ? 'var(--green)' : aggregate.chalkPct > 40 ? 'var(--gold)' : 'var(--red)'}
-          />
+      {/* Aggregate Bar */}
+      <div style={{ padding: '8px 12px 0' }}>
+        <div className="glass-card" style={{ padding: '10px 14px', display: 'flex', gap: 2, justifyContent: 'space-between' }}>
+          <AggStat label="Bracket" value={aggregate.bracketProbability < 0.001 && aggregate.picksMade > 5 ? `${aggregate.bracketProbability.toExponential(1)}%` : `${aggregate.bracketProbability.toFixed(aggregate.bracketProbability < 1 ? 3 : 1)}%`} sub="probability" color="var(--gold)" />
+          <div style={{ width: 1, background: 'rgba(120,160,100,0.1)', margin: '4px 0' }} />
+          <AggStat label="Exp Pts" value={`${aggregate.expectedPoints}`} sub={`of ${ROUND_POINTS.reduce((a, b) => a + b, 0) * 2}`} color="var(--accent)" />
+          <div style={{ width: 1, background: 'rgba(120,160,100,0.1)', margin: '4px 0' }} />
+          <AggStat label="Chalk" value={`${aggregate.chalkPct}%`} sub={aggregate.chalkPct > 80 ? 'safe' : aggregate.chalkPct > 50 ? 'balanced' : 'chaos'} color={aggregate.chalkPct > 70 ? 'var(--green)' : aggregate.chalkPct > 40 ? 'var(--gold)' : 'var(--red)'} />
         </div>
       </div>
 
       {/* Region Tabs */}
-      <div style={{ padding: '12px 16px 0', display: 'flex', gap: 6, overflowX: 'auto' }}>
-        {['all', ...REGIONS.map(r => r.toLowerCase()), 'final'].map(tab => (
-          <button
-            key={tab}
-            onClick={() => setActiveRegion(tab)}
-            className="glass-pill"
-            style={{
-              padding: '6px 14px', fontSize: 12, cursor: 'pointer',
-              fontFamily: 'inherit', whiteSpace: 'nowrap',
-              color: activeRegion === tab ? 'var(--gold)' : 'var(--text-secondary)',
-              borderColor: activeRegion === tab ? 'rgba(196, 163, 90, 0.3)' : undefined,
-              background: activeRegion === tab ? 'rgba(196, 163, 90, 0.08)' : undefined,
-            }}
-          >
-            {tab === 'all' ? 'All Regions' : tab === 'final' ? 'Final Four' : tab.charAt(0).toUpperCase() + tab.slice(1)}
-          </button>
+      <div style={{ padding: '8px 12px 0', display: 'flex', gap: 5, overflowX: 'auto' }}>
+        {[...REGIONS, 'Final Four'].map(tab => (
+          <button key={tab} onClick={() => setActiveRegion(tab)} className="glass-pill" style={{
+            padding: '5px 14px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
+            color: activeRegion === tab ? 'var(--gold)' : 'var(--text-secondary)',
+            borderColor: activeRegion === tab ? 'rgba(196,163,90,0.3)' : undefined,
+            background: activeRegion === tab ? 'rgba(196,163,90,0.08)' : undefined,
+          }}>{tab}</button>
         ))}
       </div>
 
-      {/* Error */}
-      {error && (
-        <div style={{ padding: '12px 16px' }}>
-          <div className="glass-card" style={{ padding: '12px 16px', color: 'var(--red)', fontSize: 13 }}>
-            {error}
-          </div>
+      {error && <div style={{ padding: '8px 12px' }}><div className="glass-card" style={{ padding: '10px', color: 'var(--red)', fontSize: 12 }}>{error}</div></div>}
+
+      {/* Bracket — Horizontal with branches */}
+      <div style={{ flex: 1, overflow: 'auto', padding: '12px 8px 40px' }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', minHeight: activeRegion === 'Final Four' ? 300 : 700, gap: 0 }}>
+          {roundColumns.map(([round, games], colIdx) => {
+            const roundNum = Number(round);
+            const isLast = colIdx === roundColumns.length - 1;
+            return (
+              <div key={round} style={{ display: 'flex', alignItems: 'stretch' }}>
+                {/* Round Column */}
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: activeRegion === 'Final Four' ? 200 : roundNum === 0 ? 160 : 170 }}>
+                  {/* Round header */}
+                  <div style={{ textAlign: 'center', padding: '0 4px 8px' }}>
+                    <span className="font-mono" style={{ fontSize: 9, color: 'var(--gold)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                      {ROUND_NAMES_SHORT[roundNum]} &middot; {ROUND_POINTS[roundNum]}pts
+                    </span>
+                  </div>
+                  {/* Games stacked with spacing to align branches */}
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-around', gap: 0 }}>
+                    {games.map((m) => (
+                      <div key={m.id} style={{ flex: 1, display: 'flex', alignItems: 'center', padding: '2px 4px' }}>
+                        <MatchupCard matchup={m} onPick={makePick} compact={roundNum === 0} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {/* Connector lines */}
+                {!isLast && (
+                  <ConnectorColumn gamesInRound={games.length} />
+                )}
+              </div>
+            );
+          })}
         </div>
-      )}
 
-      {/* Bracket — Vertical Round by Round */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '12px 16px 40px' }}>
-        {Object.entries(groupedByRound)
-          .sort(([a], [b]) => Number(a) - Number(b))
-          .map(([round, games]) => (
-          <div key={round} style={{ marginBottom: 20 }}>
-            {/* Round Header */}
-            <div style={{
-              display: 'flex', alignItems: 'center', gap: 10,
-              marginBottom: 10, paddingLeft: 4,
-            }}>
-              <span className="font-display" style={{
-                fontSize: 16, fontWeight: 600, color: 'var(--gold)',
-                letterSpacing: '0.02em',
-              }}>
-                {ROUND_NAMES[Number(round)] || `Round ${round}`}
-              </span>
-              <span className="font-mono" style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                {ROUND_POINTS[Number(round)]} pts each
-              </span>
-              <div style={{ flex: 1, height: 1, background: 'rgba(196, 163, 90, 0.1)' }} />
-            </div>
-
-            {/* Matchup Cards */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {games.map(m => (
-                <MatchupCard
-                  key={m.id}
-                  matchup={m}
-                  onPick={makePick}
-                />
-              ))}
-            </div>
-          </div>
-        ))}
-
-        {/* Champion Display */}
+        {/* Champion */}
         {matchups.find(m => m.id === 'champ_0')?.pick && (
-          <ChampionBanner
-            team={
-              matchups.find(m => m.id === 'champ_0')!.pick === 'top'
-                ? matchups.find(m => m.id === 'champ_0')!.topTeam
-                : matchups.find(m => m.id === 'champ_0')!.bottomTeam
-            }
-          />
+          <ChampionBanner team={
+            matchups.find(m => m.id === 'champ_0')!.pick === 'top'
+              ? matchups.find(m => m.id === 'champ_0')!.topTeam
+              : matchups.find(m => m.id === 'champ_0')!.bottomTeam
+          } />
         )}
       </div>
     </div>
@@ -619,151 +322,99 @@ export default function BracketPage() {
 }
 
 // ============================================================
-// Matchup Card
+// Connector lines between rounds (SVG branches)
 // ============================================================
 
-function MatchupCard({ matchup, onPick }: { matchup: Matchup; onPick: (id: string, pick: 'top' | 'bottom') => void }) {
-  const prob = computeMatchupProb(matchup.topTeam, matchup.bottomTeam);
-  const isLocked = matchup.status === 'final';
-
-  return (
-    <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-      {/* Matchup probability bar */}
-      {prob && matchup.topTeam && matchup.bottomTeam && (
-        <div style={{ display: 'flex', height: 3 }}>
-          <div style={{ width: `${prob.top}%`, background: 'var(--accent)', transition: 'width 0.4s ease' }} />
-          <div style={{ width: `${prob.bottom}%`, background: 'var(--gold)', transition: 'width 0.4s ease' }} />
-        </div>
-      )}
-
-      {/* Top team */}
-      <TeamRow
-        team={matchup.topTeam}
-        prob={prob?.top ?? null}
-        isPicked={matchup.pick === 'top'}
-        isEliminated={matchup.pick === 'bottom'}
-        isLocked={isLocked}
-        onClick={() => matchup.topTeam && onPick(matchup.id, 'top')}
-      />
-
-      <div style={{ height: 1, background: 'rgba(120, 160, 100, 0.07)', margin: '0 12px' }} />
-
-      {/* Bottom team */}
-      <TeamRow
-        team={matchup.bottomTeam}
-        prob={prob?.bottom ?? null}
-        isPicked={matchup.pick === 'bottom'}
-        isEliminated={matchup.pick === 'top'}
-        isLocked={isLocked}
-        onClick={() => matchup.bottomTeam && onPick(matchup.id, 'bottom')}
-      />
-
-      {/* Archetype badges */}
-      {matchup.topTeam?.archetype && matchup.bottomTeam?.archetype && (
-        <div style={{
-          display: 'flex', justifyContent: 'space-between',
-          padding: '4px 12px 6px', fontSize: 9,
-          color: 'var(--text-secondary)',
-        }}>
-          <span className="font-mono">{matchup.topTeam.archetype}</span>
-          <span className="font-mono">{matchup.bottomTeam.archetype}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ============================================================
-// Team Row
-// ============================================================
-
-function TeamRow({
-  team, prob, isPicked, isEliminated, isLocked, onClick,
-}: {
-  team: TeamData | null;
-  prob: number | null;
-  isPicked: boolean;
-  isEliminated: boolean;
-  isLocked: boolean;
-  onClick: () => void;
-}) {
-  if (!team) {
+function ConnectorColumn({ gamesInRound }: { gamesInRound: number }) {
+  // Each pair of games connects to one game in the next round
+  const pairs = Math.floor(gamesInRound / 2);
+  if (pairs === 0) {
+    // Single game connecting to next round — just a horizontal line
     return (
-      <div style={{ padding: '12px 14px', opacity: 0.3 }}>
-        <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>TBD</span>
+      <div style={{ width: 20, display: 'flex', flexDirection: 'column', justifyContent: 'space-around' }}>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}>
+          <svg width="20" height="2" style={{ overflow: 'visible' }}>
+            <line x1="0" y1="1" x2="20" y2="1" stroke="rgba(196,163,90,0.2)" strokeWidth="1" />
+          </svg>
+        </div>
       </div>
     );
   }
 
   return (
-    <button
-      onClick={onClick}
-      disabled={isLocked}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10,
-        width: '100%', padding: '10px 14px',
-        background: isPicked ? 'rgba(100, 160, 70, 0.08)' : 'transparent',
-        border: 'none', cursor: isLocked ? 'default' : 'pointer',
-        opacity: isEliminated ? 0.35 : 1,
-        transition: 'all 0.2s ease',
-        textAlign: 'left',
-        fontFamily: 'inherit',
-      }}
-      onMouseOver={e => {
-        if (!isLocked && !isEliminated) {
-          e.currentTarget.style.background = 'rgba(100, 160, 70, 0.06)';
-        }
-      }}
-      onMouseOut={e => {
-        if (!isPicked) e.currentTarget.style.background = 'transparent';
-        else e.currentTarget.style.background = 'rgba(100, 160, 70, 0.08)';
-      }}
-    >
-      {/* Seed */}
-      {team.seed && (
-        <span className="font-mono" style={{
-          fontSize: 11, fontWeight: 700, color: 'var(--gold)',
-          width: 20, textAlign: 'center', flexShrink: 0,
-        }}>
-          {team.seed}
-        </span>
-      )}
+    <div style={{ width: 20, display: 'flex', flexDirection: 'column', justifyContent: 'space-around' }}>
+      {Array.from({ length: pairs }).map((_, i) => (
+        <div key={i} style={{ flex: 2, display: 'flex', alignItems: 'center', position: 'relative' }}>
+          <svg width="20" height="100%" preserveAspectRatio="none" style={{ overflow: 'visible' }}>
+            {/* Top game → branch point */}
+            <line x1="0" y1="25%" x2="10" y2="25%" stroke="rgba(196,163,90,0.2)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            {/* Bottom game → branch point */}
+            <line x1="0" y1="75%" x2="10" y2="75%" stroke="rgba(196,163,90,0.2)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            {/* Vertical connecting line */}
+            <line x1="10" y1="25%" x2="10" y2="75%" stroke="rgba(196,163,90,0.2)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            {/* Branch point → next round */}
+            <line x1="10" y1="50%" x2="20" y2="50%" stroke="rgba(196,163,90,0.2)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          </svg>
+        </div>
+      ))}
+    </div>
+  );
+}
 
-      {/* Name */}
-      <span style={{
-        flex: 1, fontSize: 14, fontWeight: isPicked ? 600 : 400,
-        color: isPicked ? 'var(--accent)' : 'var(--text)',
-      }}>
+// ============================================================
+// Matchup Card — compact for bracket view
+// ============================================================
+
+function MatchupCard({ matchup, onPick, compact }: { matchup: Matchup; onPick: (id: string, pick: 'top' | 'bottom') => void; compact?: boolean }) {
+  const prob = computeMatchupProb(matchup.topTeam, matchup.bottomTeam);
+  const isLocked = matchup.status === 'final';
+
+  return (
+    <div className="glass-card" style={{ padding: 0, overflow: 'hidden', width: '100%', fontSize: compact ? 11 : 12 }}>
+      {/* Prob bar */}
+      {prob && matchup.topTeam && matchup.bottomTeam && (
+        <div style={{ display: 'flex', height: 2 }}>
+          <div style={{ width: `${prob.top}%`, background: 'var(--accent)', transition: 'width 0.3s' }} />
+          <div style={{ width: `${prob.bottom}%`, background: 'var(--gold)', transition: 'width 0.3s' }} />
+        </div>
+      )}
+      <TeamSlot team={matchup.topTeam} prob={prob?.top ?? null} isPicked={matchup.pick === 'top'} isElim={matchup.pick === 'bottom'} locked={isLocked} compact={compact} onClick={() => matchup.topTeam && onPick(matchup.id, 'top')} />
+      <div style={{ height: 1, background: 'rgba(120,160,100,0.07)', margin: '0 6px' }} />
+      <TeamSlot team={matchup.bottomTeam} prob={prob?.bottom ?? null} isPicked={matchup.pick === 'bottom'} isElim={matchup.pick === 'top'} locked={isLocked} compact={compact} onClick={() => matchup.bottomTeam && onPick(matchup.id, 'bottom')} />
+    </div>
+  );
+}
+
+function TeamSlot({ team, prob, isPicked, isElim, locked, compact, onClick }: {
+  team: TeamData | null; prob: number | null; isPicked: boolean; isElim: boolean; locked: boolean; compact?: boolean; onClick: () => void;
+}) {
+  if (!team) return (
+    <div style={{ padding: compact ? '6px 8px' : '8px 10px', opacity: 0.25 }}>
+      <span style={{ fontSize: compact ? 10 : 11, color: 'var(--text-secondary)' }}>TBD</span>
+    </div>
+  );
+
+  return (
+    <button onClick={onClick} disabled={locked} style={{
+      display: 'flex', alignItems: 'center', gap: compact ? 4 : 6,
+      width: '100%', padding: compact ? '5px 8px' : '7px 10px',
+      background: isPicked ? 'rgba(100,160,70,0.08)' : 'transparent',
+      border: 'none', cursor: locked ? 'default' : 'pointer',
+      opacity: isElim ? 0.3 : 1, transition: 'all 0.15s', textAlign: 'left', fontFamily: 'inherit',
+    }}
+      onMouseOver={e => { if (!locked && !isElim) e.currentTarget.style.background = 'rgba(100,160,70,0.06)'; }}
+      onMouseOut={e => { e.currentTarget.style.background = isPicked ? 'rgba(100,160,70,0.08)' : 'transparent'; }}
+    >
+      {team.seed != null && (
+        <span className="font-mono" style={{ fontSize: compact ? 9 : 10, fontWeight: 700, color: 'var(--gold)', width: 16, textAlign: 'center', flexShrink: 0 }}>{team.seed}</span>
+      )}
+      <span style={{ flex: 1, fontSize: compact ? 11 : 12, fontWeight: isPicked ? 600 : 400, color: isPicked ? 'var(--accent)' : 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {team.name}
       </span>
-
-      {/* TRS badge */}
-      {team.trs != null && (
-        <span className="font-mono" style={{
-          fontSize: 10, color: 'var(--text-secondary)',
-          padding: '2px 6px',
-          borderRadius: 4,
-          background: 'rgba(255,255,255,0.03)',
-        }}>
-          TRS {team.trs}
-        </span>
-      )}
-
-      {/* Win probability */}
       {prob != null && (
-        <span className="font-mono" style={{
-          fontSize: 12, fontWeight: 600,
-          color: prob >= 60 ? 'var(--green)' : prob >= 40 ? 'var(--gold)' : 'var(--red)',
-          minWidth: 42, textAlign: 'right',
-        }}>
-          {prob}%
-        </span>
+        <span className="font-mono" style={{ fontSize: compact ? 9 : 10, fontWeight: 600, color: prob >= 60 ? 'var(--green)' : prob >= 40 ? 'var(--gold)' : 'var(--red)', flexShrink: 0 }}>{prob}%</span>
       )}
-
-      {/* Pick indicator */}
-      {isPicked && (
-        <span style={{ fontSize: 12, color: 'var(--accent)' }}>&#10003;</span>
-      )}
+      {isPicked && <span style={{ fontSize: compact ? 10 : 11, color: 'var(--accent)', flexShrink: 0 }}>&#10003;</span>}
     </button>
   );
 }
@@ -772,58 +423,30 @@ function TeamRow({
 // Small components
 // ============================================================
 
-function AggregateItem({ label, value, sublabel, color }: {
-  label: string; value: string; sublabel: string; color: string;
-}) {
+function AggStat({ label, value, sub, color }: { label: string; value: string; sub: string; color: string }) {
   return (
     <div style={{ textAlign: 'center', flex: 1 }}>
-      <p className="font-mono" style={{ fontSize: 9, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4 }}>
-        {label}
-      </p>
-      <p className="font-display" style={{ fontSize: 22, fontWeight: 600, color, lineHeight: 1 }}>
-        {value}
-      </p>
-      <p className="font-mono" style={{ fontSize: 9, color: 'var(--text-secondary)', marginTop: 3 }}>
-        {sublabel}
-      </p>
+      <p className="font-mono" style={{ fontSize: 8, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 3 }}>{label}</p>
+      <p className="font-display" style={{ fontSize: 18, fontWeight: 600, color, lineHeight: 1 }}>{value}</p>
+      <p className="font-mono" style={{ fontSize: 8, color: 'var(--text-secondary)', marginTop: 2 }}>{sub}</p>
     </div>
   );
-}
-
-function Divider() {
-  return <div style={{ width: 1, background: 'rgba(120, 160, 100, 0.1)', margin: '4px 0' }} />;
 }
 
 function ChampionBanner({ team }: { team: TeamData | null }) {
   if (!team) return null;
   return (
-    <div className="glass-card" style={{
-      padding: '20px 24px', textAlign: 'center', marginTop: 12,
-      background: 'linear-gradient(135deg, rgba(196, 163, 90, 0.08), rgba(100, 160, 70, 0.06))',
-      borderColor: 'rgba(196, 163, 90, 0.2)',
-    }}>
-      <p className="font-mono" style={{ fontSize: 10, color: 'var(--gold)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 8 }}>
-        Your Champion
-      </p>
-      <p className="font-display" style={{ fontSize: 28, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>
-        {team.seed ? `(${team.seed}) ` : ''}{team.name}
-      </p>
-      {team.trs != null && (
-        <p className="font-mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          TRS {team.trs} &middot; {team.archetype} &middot; {team.record}
-        </p>
-      )}
+    <div className="glass-card" style={{ padding: '16px 20px', textAlign: 'center', marginTop: 16, background: 'linear-gradient(135deg, rgba(196,163,90,0.08), rgba(100,160,70,0.06))', borderColor: 'rgba(196,163,90,0.2)' }}>
+      <p className="font-mono" style={{ fontSize: 9, color: 'var(--gold)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 6 }}>Your Champion</p>
+      <p className="font-display" style={{ fontSize: 24, fontWeight: 600, color: 'var(--text)' }}>{team.seed ? `(${team.seed}) ` : ''}{team.name}</p>
+      {team.trs != null && <p className="font-mono" style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>TRS {team.trs} &middot; {team.archetype}</p>}
     </div>
   );
 }
 
 function LoadingSpinner() {
   return (
-    <div style={{
-      width: 40, height: 40, border: '2px solid rgba(196, 163, 90, 0.2)',
-      borderTopColor: 'var(--gold)', borderRadius: '50%',
-      animation: 'spin 0.8s linear infinite',
-    }}>
+    <div style={{ width: 36, height: 36, border: '2px solid rgba(196,163,90,0.2)', borderTopColor: 'var(--gold)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }}>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
