@@ -582,11 +582,11 @@ function MatchupCard({ matchup, odds, onPick, compact }: {
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden', width: '100%', fontSize: compact ? 11 : 12 }}>
-      {/* Probability bar — sized to match percentages, favorite=bright underdog=dim */}
+      {/* Probability bar — sized to match percentages, color reflects strength */}
       {odds && matchup.topTeam && matchup.bottomTeam && (
         <div style={{ display: 'flex', height: 3 }}>
           <div style={{ flex: odds.topWin, background: probColor(odds.topWin), transition: 'flex 0.3s' }} />
-          <div style={{ flex: odds.bottomWin, background: probColor(odds.bottomWin), transition: 'flex 0.3s', opacity: odds.bottomWin < odds.topWin ? 0.5 : 1 }} />
+          <div style={{ flex: odds.bottomWin, background: probColor(odds.bottomWin), transition: 'flex 0.3s' }} />
         </div>
       )}
       <TeamSlot team={matchup.topTeam} prob={odds?.topWin ?? null} sources={odds?.sources ?? []} side="top" isPicked={matchup.pick === 'top'} isElim={matchup.pick === 'bottom'} locked={isLocked} compact={compact}
