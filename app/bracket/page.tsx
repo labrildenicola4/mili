@@ -175,6 +175,14 @@ function computeClientOdds(a: TeamData | null, b: TeamData | null): GameOdds | n
   };
 }
 
+// Probability → color (matches the % text in TeamSlot)
+function probColor(p: number): string {
+  if (p >= 70) return 'var(--green)';
+  if (p >= 50) return 'var(--gold)';
+  if (p >= 30) return '#e8a86b';
+  return 'var(--red)';
+}
+
 // Format tiny probabilities as "1 in X" with SI suffixes
 function formatOdds(prob: number): string {
   if (prob <= 0) return '--';
@@ -573,11 +581,11 @@ function MatchupCard({ matchup, odds, onPick, compact }: {
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden', width: '100%', fontSize: compact ? 11 : 12 }}>
-      {/* Probability bar */}
+      {/* Probability bar — colors match the % text */}
       {odds && matchup.topTeam && matchup.bottomTeam && (
         <div style={{ display: 'flex', height: 2 }}>
-          <div style={{ width: `${odds.topWin}%`, background: 'var(--accent)', transition: 'width 0.3s' }} />
-          <div style={{ width: `${odds.bottomWin}%`, background: 'var(--gold)', transition: 'width 0.3s' }} />
+          <div style={{ width: `${odds.topWin}%`, background: probColor(odds.topWin), transition: 'width 0.3s' }} />
+          <div style={{ width: `${odds.bottomWin}%`, background: probColor(odds.bottomWin), transition: 'width 0.3s' }} />
         </div>
       )}
       <TeamSlot team={matchup.topTeam} prob={odds?.topWin ?? null} sources={odds?.sources ?? []} side="top" isPicked={matchup.pick === 'top'} isElim={matchup.pick === 'bottom'} locked={isLocked} compact={compact}
