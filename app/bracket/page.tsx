@@ -175,6 +175,20 @@ function computeClientOdds(a: TeamData | null, b: TeamData | null): GameOdds | n
   };
 }
 
+// Format tiny probabilities as "1 in X" with SI suffixes
+function formatOdds(prob: number): string {
+  if (prob <= 0) return '--';
+  if (prob >= 0.01) return `${(prob * 100).toFixed(1)}%`;
+  const oneIn = 1 / prob;
+  if (oneIn < 1e3) return `1 in ${Math.round(oneIn)}`;
+  if (oneIn < 1e6) return `1 in ${(oneIn / 1e3).toFixed(1)}K`;
+  if (oneIn < 1e9) return `1 in ${(oneIn / 1e6).toFixed(1)}M`;
+  if (oneIn < 1e12) return `1 in ${(oneIn / 1e9).toFixed(1)}B`;
+  if (oneIn < 1e15) return `1 in ${(oneIn / 1e12).toFixed(1)}T`;
+  if (oneIn < 1e18) return `1 in ${(oneIn / 1e15).toFixed(1)}Q`;
+  return `1 in ${(oneIn / 1e18).toFixed(1)}Qi`;
+}
+
 // ============================================================
 // Build bracket structure
 // ============================================================
@@ -308,12 +322,27 @@ export default function BracketPage() {
     if (ds.pick) { ds.pick = null; ds.status = 'scheduled'; clearDownstream(list, ds.id); }
   }
 
-  // Compute aggregates: combined + per-source expected points
+  // Compute aggregates: combined + per-source expected points + accuracy + region probabilities
   const aggregate = useMemo(() => {
-    let prob = 1, pts = 0, chalk = 0, picks = 0;
-    // Per-source expected points: MKT combines Sportsbook+Market
+    let prob = 1, pts = 0, chalk = 0, picks = 0, expectedCorrect = 0;
     const srcPts: Record<string, number> = { market: 0, elo: 0, history: 0 };
     const srcCounts: Record<string, number> = { market: 0, elo: 0, history: 0 };
+
+    // Per-region perfect probability
+    const regionProbs: Record<string, number> = {};
+    const regionPicks: Record<string, number> = {};
+    const regionTotal: Record<string, number> = {};
+    for (const r of [...REGIONS, 'Final Four', 'Championship']) {
+      regionProbs[r] = 1;
+      regionPicks[r] = 0;
+      regionTotal[r] = 0;
+    }
+
+    // Count total games per region
+    for (const m of matchups) {
+      const rKey = m.round >= 4 ? (m.round === 5 ? 'Championship' : 'Final Four') : m.region;
+      regionTotal[rKey] = (regionTotal[rKey] || 0) + 1;
+    }
 
     for (const m of matchups) {
       if (!m.pick || !m.topTeam || !m.bottomTeam) continue;
@@ -324,7 +353,13 @@ export default function BracketPage() {
       const pp = (m.pick === 'top' ? odds.topWin : odds.bottomWin) / 100;
       prob *= pp;
       pts += ROUND_POINTS[m.round] * pp;
+      expectedCorrect += pp;
       if ((m.pick === 'top' && odds.topWin >= 50) || (m.pick === 'bottom' && odds.bottomWin >= 50)) chalk++;
+
+      // Region probability tracking
+      const rKey = m.round >= 4 ? (m.round === 5 ? 'Championship' : 'Final Four') : m.region;
+      regionProbs[rKey] *= pp;
+      regionPicks[rKey]++;
 
       // Per-source expected points
       for (const src of odds.sources) {
@@ -336,8 +371,9 @@ export default function BracketPage() {
     }
 
     return {
-      bracketProbability: picks > 0 ? prob * 100 : 0,
+      bracketProbability: picks > 0 ? prob : 0,
       expectedPoints: Math.round(pts),
+      expectedCorrect: Math.round(expectedCorrect * 10) / 10,
       chalkPct: picks > 0 ? Math.round((chalk / picks) * 100) : 0,
       picksMade: picks,
       totalGames: 63,
@@ -347,6 +383,9 @@ export default function BracketPage() {
       marketGames: srcCounts.market,
       eloGames: srcCounts.elo,
       historyGames: srcCounts.history,
+      regionProbs,
+      regionPicks,
+      regionTotal,
     };
   }, [matchups, oddsMap]);
 
@@ -419,6 +458,21 @@ export default function BracketPage() {
           <div style={{ width: 1, background: 'rgba(120,160,100,0.1)', margin: '4px 0' }} />
           <AggStat label="Picks" value={`${aggregate.picksMade}`} sub="of 63" color="var(--gold)" />
         </div>
+        {/* Row 3: Accuracy + region probability + tournament probability */}
+        {aggregate.picksMade > 0 && (
+          <div className="glass-card" style={{ padding: '8px 10px', display: 'flex', gap: 0, justifyContent: 'space-between', marginTop: 4 }}>
+            <AggStat label="Accuracy" value={`${aggregate.expectedCorrect}`} sub={`of ${aggregate.picksMade} correct`} color="var(--accent)" />
+            <div style={{ width: 1, background: 'rgba(120,160,100,0.1)', margin: '4px 0' }} />
+            <AggStat
+              label={activeRegion === 'Final Four' ? 'F4 Perfect' : `${activeRegion} Perfect`}
+              value={formatOdds(aggregate.regionProbs[activeRegion] ?? 0)}
+              sub={`${aggregate.regionPicks[activeRegion] || 0}/${aggregate.regionTotal[activeRegion] || 0} picked`}
+              color="var(--gold)"
+            />
+            <div style={{ width: 1, background: 'rgba(120,160,100,0.1)', margin: '4px 0' }} />
+            <AggStat label="Perfect 63" value={formatOdds(aggregate.bracketProbability)} sub="all correct" color="var(--text-secondary)" />
+          </div>
+        )}
       </div>
 
       {/* Region Tabs */}

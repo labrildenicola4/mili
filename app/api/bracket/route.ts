@@ -152,14 +152,29 @@ export async function GET(_req: NextRequest) {
       getEloRatings(sb, 'ncaab'),
     ]);
 
-    // Build Elo lookup map
+    // Build Elo lookup map — key by name, abbrev, and first word for fuzzy matching
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const eloMap = new Map<string, any>();
     if (eloData?.topTeams) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       for (const t of eloData.topTeams as any[]) {
         eloMap.set(t.name.toLowerCase(), t);
+        if (t.abbrev) eloMap.set(t.abbrev.toLowerCase(), t);
+        // Also key by first word (e.g. "duke" from "Duke Blue Devils")
+        const first = t.name.toLowerCase().split(' ')[0];
+        if (first.length >= 4 && !eloMap.has(first)) eloMap.set(first, t);
       }
+    }
+
+    // Lookup helper: tries exact name, abbrev, then first word
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    function findElo(name: string, abbrev?: string | null): any | null {
+      const n = name.toLowerCase();
+      if (eloMap.has(n)) return eloMap.get(n);
+      if (abbrev && eloMap.has(abbrev.toLowerCase())) return eloMap.get(abbrev.toLowerCase());
+      const first = n.split(' ')[0];
+      if (first.length >= 4 && eloMap.has(first)) return eloMap.get(first);
+      return null;
     }
 
     const oddsMap: Record<string, GameOdds> = {};
@@ -189,6 +204,8 @@ export async function GET(_req: NextRequest) {
         const bottomName = topIsHome ? g.awayTeam : g.homeTeam;
         const topSeed = topIsHome ? g.homeSeed : g.awaySeed;
         const bottomSeed = topIsHome ? g.awaySeed : g.homeSeed;
+        const topAbbrev = topIsHome ? g.homeAbbrev : g.awayAbbrev;
+        const bottomAbbrev = topIsHome ? g.awayAbbrev : g.homeAbbrev;
 
         // Collect raw probabilities per source (for pooling after weight determination)
         const rawProbs: Record<string, number> = {};
@@ -203,8 +220,8 @@ export async function GET(_req: NextRequest) {
         }
 
         // --- Source 2: Elo model (neutral site) ---
-        const topElo = eloMap.get(topName.toLowerCase());
-        const bottomElo = eloMap.get(bottomName.toLowerCase());
+        const topElo = findElo(topName, topAbbrev);
+        const bottomElo = findElo(bottomName, bottomAbbrev);
         if (topElo && bottomElo) {
           const eloDiff = topElo.elo - bottomElo.elo;
           const spread = eloToSpread(eloDiff);

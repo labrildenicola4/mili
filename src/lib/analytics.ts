@@ -312,7 +312,7 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
     algorithm: 'Elo with margin-of-victory adjustment and home advantage',
     teamsRanked: ranked.length,
     gamesProcessed: games.length,
-    topTeams: ranked.slice(0, 30),
+    topTeams: ranked.slice(0, 100),
     hottestTeams: [...ranked].sort((a, b) => b.recentForm - a.recentForm).slice(0, 10),
     coldestTeams: [...ranked].sort((a, b) => a.recentForm - b.recentForm).slice(0, 10),
   };
