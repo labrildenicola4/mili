@@ -14,22 +14,22 @@ interface ToolCall {
 }
 
 const SUGGESTED = [
-  { label: 'NBA today', query: "Who plays today in the NBA?" },
-  { label: 'Elo rankings', query: "Show me the NFL Elo power rankings" },
-  { label: 'Daily digest', query: "What's the daily sports digest?" },
-  { label: 'Convince me', query: "Convince me the Chiefs will win the Super Bowl" },
-  { label: 'Simulate season', query: "Simulate the rest of the NBA season" },
-  { label: 'Tonight\'s odds', query: "What are the odds for tonight's NBA games?" },
-  { label: 'Warriors trends', query: "What trends are the Warriors on?" },
+  { label: 'Simulate the NBA', query: "Simulate the rest of the NBA season — who wins the title?" },
+  { label: 'Best value bets tonight', query: "What are tonight's NBA odds and where do you see value based on Elo vs the line?" },
+  { label: 'Who\'s fraudulent?', query: "Which top 10 teams have the weakest strength of schedule? Who's a fraud?" },
+  { label: 'Injury impact', query: "What are the biggest injuries right now across the NBA and NFL and how do they shift the odds?" },
+  { label: 'Head to head breakdown', query: "Give me a full head-to-head breakdown of the Knicks vs Celtics — stats, splits, Elo, and who has the edge" },
+  { label: 'Premier League race', query: "Break down the Premier League title race — who has the hardest remaining schedule?" },
+  { label: 'Daily briefing', query: "Give me the full daily sports briefing across every sport" },
 ];
 
 const DEBATE_STARTERS = [
   { label: 'MJ vs LeBron', query: "MJ is the undisputed GOAT and it's not even close. LeBron stans are delusional." },
-  { label: 'Analytics ruined sports', query: "Analytics has completely ruined the beauty of sports. The eye test is dead." },
-  { label: 'Super teams', query: "Super teams are good for the NBA. Without them the league would be boring." },
-  { label: 'College > NFL', query: "College football is more exciting than the NFL and always will be." },
-  { label: 'Refs are rigged', query: "The refs in the NBA are obviously biased toward big market teams. Prove me wrong." },
-  { label: 'Soccer is boring', query: "Soccer is boring and Americans are right to ignore it. 90 minutes for a 0-0 draw? Come on." },
+  { label: 'Load management', query: "Load management is soft. Kobe played through broken fingers. This generation couldn't survive the 90s." },
+  { label: 'Haaland vs Mbappé', query: "Haaland is already better than Mbappé and the gap is only growing. Mbappé is overrated." },
+  { label: 'Regular season is dead', query: "The NBA regular season is completely meaningless. 82 games and nobody tries until April." },
+  { label: 'Moneyball killed baseball', query: "Analytics killed baseball. Nobody steals, nobody bunts, just three true outcomes. It used to be beautiful." },
+  { label: 'Small market curse', query: "Small market teams can never win championships in the modern NBA. It's rigged for LA and New York." },
 ];
 
 export default function MiliTestApp() {
