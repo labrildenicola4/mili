@@ -139,14 +139,14 @@ function computeClientOdds(a: TeamData | null, b: TeamData | null): GameOdds | n
     if (histRate != null) {
       const prob = a.seed === higher ? histRate / 100 : (100 - histRate) / 100;
       sources.push({ name: 'History', topWin: Math.round(prob * 1000) / 10, desc: `${higher}v${lower}: ${histRate}%`, color: SRC_COLORS.History });
-      poolInputs.push({ prob, weight: 0.45 });
+      poolInputs.push({ prob, weight: 0.60 });
     } else {
       const eloA = SEED_TO_ELO[a.seed] ?? 1500;
       const eloB = SEED_TO_ELO[b.seed] ?? 1500;
       const spread = (eloA - eloB) * ELO_TO_SPREAD;
       const prob = spreadToProb(spread);
       sources.push({ name: 'History', topWin: Math.round(prob * 1000) / 10, desc: `Seed ${a.seed}v${b.seed}`, color: SRC_COLORS.History });
-      poolInputs.push({ prob, weight: 0.45 });
+      poolInputs.push({ prob, weight: 0.60 });
     }
   }
 
@@ -154,14 +154,14 @@ function computeClientOdds(a: TeamData | null, b: TeamData | null): GameOdds | n
     const spread = (a.elo - b.elo) * ELO_TO_SPREAD;
     const prob = spreadToProb(spread);
     sources.push({ name: 'Elo', topWin: Math.round(prob * 1000) / 10, desc: `${a.elo.toFixed(0)} vs ${b.elo.toFixed(0)}`, color: SRC_COLORS.Elo });
-    poolInputs.push({ prob, weight: 0.55 });
+    poolInputs.push({ prob, weight: 0.40 });
   } else if (a.seed && b.seed) {
     const eloA = SEED_TO_ELO[a.seed] ?? 1500;
     const eloB = SEED_TO_ELO[b.seed] ?? 1500;
     const spread = (eloA - eloB) * ELO_TO_SPREAD;
     const prob = spreadToProb(spread);
     sources.push({ name: 'Model', topWin: Math.round(prob * 1000) / 10, desc: `Seed Elo ${eloA} vs ${eloB}`, color: SRC_COLORS.Model });
-    poolInputs.push({ prob, weight: 0.55 });
+    poolInputs.push({ prob, weight: 0.40 });
   }
 
   const combined = logOddsPool(poolInputs);
@@ -391,10 +391,10 @@ export default function BracketPage() {
             <p style={{ fontWeight: 600, color: 'var(--gold)', marginBottom: 6, fontSize: 12 }}>How odds are calculated</p>
             <p style={{ marginBottom: 8 }}>Each matchup blends up to 4 independent probability sources using <strong style={{ color: 'var(--text)' }}>log-odds pooling</strong> (Genest 1984):</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div><span style={{ color: '#5a8c5a', fontWeight: 600 }}>BET (35%)</span> — Vegas sportsbook lines (DraftKings, FanDuel, etc.) via The Odds API. Moneyline + spread consensus, devigged.</div>
-              <div><span style={{ color: '#5a8c5a', fontWeight: 600 }}>MKT (20%)</span> — Polymarket prediction prices. Real-money market odds.</div>
-              <div><span style={{ color: '#5a7a9c', fontWeight: 600 }}>ELO (25%)</span> — Our Elo model from every game this season. Spread = Elo diff / 25, P = &Phi;(spread / 10.4).</div>
-              <div><span style={{ color: '#c4a35a', fontWeight: 600 }}>HIS (20%)</span> — 40 years of seed-vs-seed win rates (1985-2025).</div>
+              <div><span style={{ color: '#5a8c5a', fontWeight: 600 }}>BET (50%)</span> — Vegas sportsbook lines (DraftKings, FanDuel, etc.) via The Odds API. Moneyline + spread consensus, devigged. Best single predictor in sports.</div>
+              <div><span style={{ color: '#5a8c5a', fontWeight: 600 }}>MKT (20%)</span> — Polymarket prediction prices. Real-money market odds from a different participant pool.</div>
+              <div><span style={{ color: '#5a7a9c', fontWeight: 600 }}>ELO (10%)</span> — Season Elo model. Low weight because it correlates with seed history and lacks preseason priors.</div>
+              <div><span style={{ color: '#c4a35a', fontWeight: 600 }}>HIS (20%)</span> — 40 years of seed-vs-seed win rates (1985-2025). Well-calibrated base rates.</div>
             </div>
             <p style={{ marginTop: 8, fontSize: 10 }}>Weights shift when sources are unavailable. SD = 10.4 is the empirical standard deviation of college basketball scoring margins (FiveThirtyEight/KenPom consensus).</p>
           </div>

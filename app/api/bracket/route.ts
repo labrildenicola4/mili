@@ -126,12 +126,16 @@ const SOURCE_COLORS = {
 
 function getWeights(available: { sportsbook: boolean; market: boolean; elo: boolean; history: boolean }) {
   const { sportsbook, market } = available;
-  // Per plan: explicit fallback weights
-  if (sportsbook && market)   return { sportsbook: 0.35, market: 0.20, elo: 0.25, history: 0.20 };
-  if (sportsbook && !market)  return { sportsbook: 0.45, market: 0,    elo: 0.30, history: 0.25 };
-  if (!sportsbook && market)  return { sportsbook: 0,    market: 0.55, elo: 0.25, history: 0.20 };
-  // Neither market source
-  return { sportsbook: 0, market: 0, elo: 0.55, history: 0.45 };
+  // Weights calibrated to predictive accuracy + source independence.
+  // Markets are the best single predictor (Brier ~0.19). Our Elo is basic
+  // (no preseason priors, single K-factor) and correlated with History,
+  // so both get reduced weight to avoid double-counting the same signal.
+  if (sportsbook && market)   return { sportsbook: 0.50, market: 0.20, elo: 0.10, history: 0.20 };
+  if (sportsbook && !market)  return { sportsbook: 0.60, market: 0,    elo: 0.15, history: 0.25 };
+  if (!sportsbook && market)  return { sportsbook: 0,    market: 0.55, elo: 0.15, history: 0.30 };
+  // No market data — History is better calibrated than our basic Elo,
+  // but Elo can distinguish within seeds (strong 5-seed vs weak 5-seed).
+  return { sportsbook: 0, market: 0, elo: 0.40, history: 0.60 };
 }
 
 // ============================================================
