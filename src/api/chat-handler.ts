@@ -23,6 +23,7 @@ export const FREE_DAILY_LIMIT = 5;
 interface ChatRequest {
   message: string;
   history?: Array<{ role: string; content: string }>;
+  mode?: 'debate';
 }
 
 interface ChatContext {
@@ -150,7 +151,7 @@ export function handleMiliChat(
             model: GEMINI_MODEL,
             contents: currentContents,
             config: {
-              systemInstruction: getSystemPrompt(),
+              systemInstruction: getSystemPrompt(body.mode),
               tools: [
                 { functionDeclarations: TOOL_DECLARATIONS },
               ],

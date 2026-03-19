@@ -15,7 +15,6 @@ interface ToolCall {
 
 const SUGGESTED = [
   { label: 'NBA today', query: "Who plays today in the NBA?" },
-  { label: 'Celtics vs Lakers', query: "Compare the Celtics and Lakers" },
   { label: 'Elo rankings', query: "Show me the NFL Elo power rankings" },
   { label: 'Daily digest', query: "What's the daily sports digest?" },
   { label: 'Convince me', query: "Convince me the Chiefs will win the Super Bowl" },
@@ -24,12 +23,22 @@ const SUGGESTED = [
   { label: 'Warriors trends', query: "What trends are the Warriors on?" },
 ];
 
+const DEBATE_STARTERS = [
+  { label: 'MJ vs LeBron', query: "MJ is the undisputed GOAT and it's not even close. LeBron stans are delusional." },
+  { label: 'Analytics ruined sports', query: "Analytics has completely ruined the beauty of sports. The eye test is dead." },
+  { label: 'Super teams', query: "Super teams are good for the NBA. Without them the league would be boring." },
+  { label: 'College > NFL', query: "College football is more exciting than the NFL and always will be." },
+  { label: 'Refs are rigged', query: "The refs in the NBA are obviously biased toward big market teams. Prove me wrong." },
+  { label: 'Soccer is boring', query: "Soccer is boring and Americans are right to ignore it. 90 minutes for a 0-0 draw? Come on." },
+];
+
 export default function MiliTestApp() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [activeTools, setActiveTools] = useState<ToolCall[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [debateMode, setDebateMode] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -72,6 +81,7 @@ export default function MiliTestApp() {
         body: JSON.stringify({
           message: msg,
           history: updated.slice(-20),
+          mode: debateMode ? 'debate' : undefined,
         }),
       });
 
@@ -275,42 +285,80 @@ export default function MiliTestApp() {
               Scores, stats, odds, tactics, predictions, comparisons, and trends across every major sport.
             </p>
 
-            {/* March Madness Mode Button */}
-            <a
-              href="/bracket"
-              className="glass-card"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '12px 24px',
-                marginBottom: 28,
-                textDecoration: 'none',
-                cursor: 'pointer',
-                borderColor: 'rgba(196, 163, 90, 0.25)',
-                background: 'linear-gradient(135deg, rgba(196, 163, 90, 0.06), rgba(100, 160, 70, 0.04))',
-                transition: 'all 0.3s ease',
-              }}
-              onMouseOver={e => {
-                e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.4)';
-                e.currentTarget.style.transform = 'scale(1.02)';
-              }}
-              onMouseOut={e => {
-                e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.25)';
-                e.currentTarget.style.transform = 'scale(1)';
-              }}
-            >
-              <span style={{ fontSize: 20 }}>&#127942;</span>
-              <div style={{ textAlign: 'left' }}>
-                <p className="font-display" style={{ fontSize: 15, fontWeight: 600, color: 'var(--gold)' }}>
-                  March Madness Mode
-                </p>
-                <p className="font-mono" style={{ fontSize: 9, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                  Interactive bracket with TRS probabilities
-                </p>
-              </div>
-              <span style={{ color: 'var(--gold)', fontSize: 14, marginLeft: 4 }}>&#8594;</span>
-            </a>
+            {/* Mode buttons */}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 28 }}>
+              {/* March Madness */}
+              <a
+                href="/bracket"
+                className="glass-card"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '12px 20px',
+                  textDecoration: 'none',
+                  cursor: 'pointer',
+                  borderColor: 'rgba(196, 163, 90, 0.25)',
+                  background: 'linear-gradient(135deg, rgba(196, 163, 90, 0.06), rgba(100, 160, 70, 0.04))',
+                  transition: 'all 0.3s ease',
+                }}
+                onMouseOver={e => {
+                  e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.4)';
+                  e.currentTarget.style.transform = 'scale(1.02)';
+                }}
+                onMouseOut={e => {
+                  e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.25)';
+                  e.currentTarget.style.transform = 'scale(1)';
+                }}
+              >
+                <span style={{ fontSize: 18 }}>&#127942;</span>
+                <div style={{ textAlign: 'left' }}>
+                  <p className="font-display" style={{ fontSize: 14, fontWeight: 600, color: 'var(--gold)' }}>
+                    March Madness
+                  </p>
+                  <p className="font-mono" style={{ fontSize: 8, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                    Interactive bracket
+                  </p>
+                </div>
+              </a>
+
+              {/* Debate Mode toggle */}
+              <button
+                onClick={() => setDebateMode(!debateMode)}
+                className="glass-card"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '12px 20px',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  borderColor: debateMode ? 'rgba(229, 69, 69, 0.35)' : 'rgba(196, 163, 90, 0.25)',
+                  background: debateMode
+                    ? 'linear-gradient(135deg, rgba(229, 69, 69, 0.08), rgba(196, 163, 90, 0.04))'
+                    : 'linear-gradient(135deg, rgba(196, 163, 90, 0.06), rgba(100, 160, 70, 0.04))',
+                  transition: 'all 0.3s ease',
+                }}
+                onMouseOver={e => {
+                  e.currentTarget.style.borderColor = debateMode ? 'rgba(229, 69, 69, 0.5)' : 'rgba(196, 163, 90, 0.4)';
+                  e.currentTarget.style.transform = 'scale(1.02)';
+                }}
+                onMouseOut={e => {
+                  e.currentTarget.style.borderColor = debateMode ? 'rgba(229, 69, 69, 0.35)' : 'rgba(196, 163, 90, 0.25)';
+                  e.currentTarget.style.transform = 'scale(1)';
+                }}
+              >
+                <span style={{ fontSize: 18 }}>&#128293;</span>
+                <div style={{ textAlign: 'left' }}>
+                  <p className="font-display" style={{ fontSize: 14, fontWeight: 600, color: debateMode ? 'var(--red)' : 'var(--gold)' }}>
+                    {debateMode ? 'Debate: ON' : 'Debate Mode'}
+                  </p>
+                  <p className="font-mono" style={{ fontSize: 8, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                    Hot takes &amp; wild arguments
+                  </p>
+                </div>
+              </button>
+            </div>
 
             {/* Suggested query pills */}
             <div style={{
@@ -321,7 +369,7 @@ export default function MiliTestApp() {
               maxWidth: 560,
               margin: '0 auto',
             }}>
-              {SUGGESTED.map(s => (
+              {(debateMode ? DEBATE_STARTERS : SUGGESTED).map(s => (
                 <button
                   key={s.label}
                   onClick={() => sendMessage(s.query)}
