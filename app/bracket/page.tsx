@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 // ============================================================
 // Types
@@ -229,29 +229,43 @@ export default function BracketPage() {
   const [oddsMap, setOddsMap] = useState<Record<string, GameOdds>>({});
   const [activeRegion, setActiveRegion] = useState<string>('East');
   const [showInfo, setShowInfo] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const res = await fetch('/api/bracket');
-        const data = await res.json();
-        if (data.error) { setError(data.error); setLoading(false); return; }
+  const fetchBracket = useCallback(async (isBackground = false) => {
+    try {
+      if (isBackground) setIsRefreshing(true);
+      const res = await fetch('/api/bracket');
+      const data = await res.json();
+      if (data.error) { if (!isBackground) { setError(data.error); setLoading(false); } return; }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const pMap = new Map<string, any>();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const p of (data.profiles?.topProfiles || []) as any[]) pMap.set(p.team, p);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const p of (data.profiles?.upsetVulnerable || []) as any[]) { if (!pMap.has(p.team)) pMap.set(p.team, p); }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pMap = new Map<string, any>();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const p of (data.profiles?.topProfiles || []) as any[]) pMap.set(p.team, p);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const p of (data.profiles?.upsetVulnerable || []) as any[]) { if (!pMap.has(p.team)) pMap.set(p.team, p); }
 
-        if (data.odds) setOddsMap(data.odds);
-        if (data.bracket?.rounds) setMatchups(prev => populateFromAPI(prev, data.bracket, pMap));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load bracket');
-      } finally { setLoading(false); }
+      if (data.odds) setOddsMap(data.odds);
+      if (data.bracket?.rounds) setMatchups(prev => populateFromAPI(prev, data.bracket, pMap));
+      setLastUpdated(new Date());
+    } catch (err) {
+      if (!isBackground) setError(err instanceof Error ? err.message : 'Failed to load bracket');
+    } finally {
+      if (!isBackground) setLoading(false);
+      if (isBackground) setIsRefreshing(false);
     }
-    load();
   }, []);
+
+  // Initial load
+  useEffect(() => { fetchBracket(false); }, [fetchBracket]);
+
+  // Auto-refresh every 30s — games can finish at any time during tournament
+  useEffect(() => {
+    pollRef.current = setInterval(() => { fetchBracket(true); }, 30_000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [fetchBracket]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function populateFromAPI(current: Matchup[], bracket: any, pMap: Map<string, any>): Matchup[] {
@@ -428,6 +442,16 @@ export default function BracketPage() {
         <div style={{ flex: 1 }}>
           <h1 className="font-display" style={{ fontSize: 18, fontWeight: 600, letterSpacing: '0.02em' }}>March Madness Bracket</h1>
         </div>
+        {lastUpdated && (
+          <div className="glass-badge" style={{ color: 'var(--text-secondary)', fontSize: 9, display: 'flex', alignItems: 'center', gap: 4 }}>
+            {isRefreshing ? (
+              <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'var(--gold)', animation: 'pulse 1s infinite' }} />
+            ) : (
+              <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'var(--green)' }} />
+            )}
+            LIVE
+          </div>
+        )}
         <button onClick={() => setShowInfo(!showInfo)} className="glass-badge" style={{ color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer', border: 'none', fontFamily: 'inherit' }}>?</button>
         <div className="glass-badge" style={{ color: 'var(--gold)', fontSize: 11 }}>{aggregate.picksMade}/63</div>
       </header>

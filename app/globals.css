@@ -239,6 +239,10 @@ body {
   0%, 100% { box-shadow: 0 0 8px rgba(229, 69, 69, 0.2); }
   50%      { box-shadow: 0 0 16px rgba(229, 69, 69, 0.4); }
 }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
 
 /* Chat-specific glass */
 .glass-chat-bubble {
