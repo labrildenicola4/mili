@@ -176,11 +176,12 @@ function computeClientOdds(a: TeamData | null, b: TeamData | null): GameOdds | n
 }
 
 // Probability → color (matches the % text in TeamSlot)
+// Uses distinct hues so the bar clearly shows favorite vs underdog
 function probColor(p: number): string {
-  if (p >= 70) return 'var(--green)';
-  if (p >= 50) return 'var(--gold)';
-  if (p >= 30) return '#e8a86b';
-  return 'var(--red)';
+  if (p >= 70) return '#5a8c5a'; // strong green — heavy favorite
+  if (p >= 50) return '#7a9c6a'; // soft green — slight favorite
+  if (p >= 30) return '#c4a35a'; // gold — slight underdog
+  return '#b05a5a';              // red — heavy underdog
 }
 
 // Format tiny probabilities as "1 in X" with SI suffixes
@@ -581,11 +582,11 @@ function MatchupCard({ matchup, odds, onPick, compact }: {
 
   return (
     <div className="glass-card" style={{ padding: 0, overflow: 'hidden', width: '100%', fontSize: compact ? 11 : 12 }}>
-      {/* Probability bar — colors match the % text */}
+      {/* Probability bar — sized to match percentages, favorite=bright underdog=dim */}
       {odds && matchup.topTeam && matchup.bottomTeam && (
-        <div style={{ display: 'flex', height: 2 }}>
-          <div style={{ width: `${odds.topWin}%`, background: probColor(odds.topWin), transition: 'width 0.3s' }} />
-          <div style={{ width: `${odds.bottomWin}%`, background: probColor(odds.bottomWin), transition: 'width 0.3s' }} />
+        <div style={{ display: 'flex', height: 3 }}>
+          <div style={{ flex: odds.topWin, background: probColor(odds.topWin), transition: 'flex 0.3s' }} />
+          <div style={{ flex: odds.bottomWin, background: probColor(odds.bottomWin), transition: 'flex 0.3s', opacity: odds.bottomWin < odds.topWin ? 0.5 : 1 }} />
         </div>
       )}
       <TeamSlot team={matchup.topTeam} prob={odds?.topWin ?? null} sources={odds?.sources ?? []} side="top" isPicked={matchup.pick === 'top'} isElim={matchup.pick === 'bottom'} locked={isLocked} compact={compact}
@@ -633,7 +634,7 @@ function TeamSlot({ team, prob, sources, side, isPicked, isElim, locked, compact
         {prob != null && (
           <span className="font-mono" style={{
             fontSize: compact ? 9 : 10, fontWeight: 700, flexShrink: 0,
-            color: prob >= 70 ? 'var(--green)' : prob >= 50 ? 'var(--gold)' : prob >= 30 ? '#e8a86b' : 'var(--red)',
+            color: probColor(prob),
           }}>{prob}%</span>
         )}
       </div>
