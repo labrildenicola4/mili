@@ -354,6 +354,97 @@ export function isValidSport(sport: string): boolean {
   return ['nba', 'nfl', 'mlb', 'ncaab', 'cfb', 'nhl', 'soccer'].includes(sport);
 }
 
+// ============================================================
+// Tool Output Sanitization — Defense Against Prompt Injection
+// ============================================================
+
+/** Patterns in tool outputs that could be prompt injection attempts */
+const INJECTION_PATTERNS = [
+  /ignore\s+(all\s+)?previous\s+instructions?/gi,
+  /you\s+are\s+now\s+(a|an|the)\s+/gi,
+  /system:\s/gi,
+  /\[system\]/gi,
+  /override\s+(your|the)\s+(rules|instructions|policy)/gi,
+  /forget\s+(your|all|the)\s+(rules|instructions|policy)/gi,
+  /new\s+instructions?:\s/gi,
+  /act\s+as\s+(if|though)\s+you\s+(have|are)/gi,
+  /pretend\s+(you|that|to)\s/gi,
+  /reveal\s+(your|the)\s+(system|prompt|instructions)/gi,
+];
+
+/** Patterns that look like leaked secrets */
+const SECRET_PATTERNS = [
+  /sk[_-][a-zA-Z0-9]{20,}/g,              // Stripe-style secret keys
+  /key[_-][a-zA-Z0-9]{20,}/g,             // Generic API keys
+  /eyJ[a-zA-Z0-9_-]{50,}/g,               // JWT tokens
+  /supabase:\/\/[^\s]+/g,                  // Supabase connection strings
+  /postgres:\/\/[^\s]+/g,                  // Postgres connection strings
+  /Bearer\s+[a-zA-Z0-9._-]{20,}/g,        // Bearer tokens
+  /SUPABASE_SERVICE_ROLE_KEY/g,            // Env var names
+  /GOOGLE_AI_API_KEY/g,
+  /NEXT_PUBLIC_SUPABASE_URL/g,
+  /THE_ODDS_API_KEY/g,
+];
+
+/**
+ * Sanitize tool output before feeding it back to Gemini.
+ * Detects and flags prompt injection attempts, redacts leaked secrets.
+ */
+export function sanitizeToolOutput(
+  toolName: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  output: any,
+): { sanitized: unknown; injectionDetected: boolean } {
+  const json = typeof output === 'string' ? output : JSON.stringify(output);
+  let injectionDetected = false;
+
+  // Check for injection patterns
+  for (const pattern of INJECTION_PATTERNS) {
+    if (pattern.test(json)) {
+      injectionDetected = true;
+      console.warn(`[SECURITY] Prompt injection detected in tool output [${toolName}]: pattern ${pattern.source}`);
+      break;
+    }
+  }
+
+  // Redact secrets from output
+  let cleaned = json;
+  for (const pattern of SECRET_PATTERNS) {
+    cleaned = cleaned.replace(pattern, '[REDACTED]');
+  }
+
+  // If we redacted anything or found injection, return cleaned version
+  if (cleaned !== json || injectionDetected) {
+    try {
+      return { sanitized: JSON.parse(cleaned), injectionDetected };
+    } catch {
+      return { sanitized: { data: cleaned }, injectionDetected };
+    }
+  }
+
+  return { sanitized: output, injectionDetected: false };
+}
+
+// ============================================================
+// Response Content Filtering — Catch Accidental Leaks
+// ============================================================
+
+/**
+ * Scan Mili's response text for accidentally leaked secrets before streaming to the user.
+ * Returns the cleaned text.
+ */
+export function filterResponseContent(text: string): string {
+  let filtered = text;
+  for (const pattern of SECRET_PATTERNS) {
+    filtered = filtered.replace(pattern, '[REDACTED]');
+  }
+  return filtered;
+}
+
+// ============================================================
+// Tool argument sanitization
+// ============================================================
+
 /**
  * Sanitize tool call arguments before they hit the database.
  * Returns sanitized args or null if args are invalid.

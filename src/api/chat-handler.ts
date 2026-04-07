@@ -9,14 +9,19 @@ import {
   checkRateLimit,
   validateChatInput,
   sanitizeToolArgs,
+  sanitizeToolOutput,
+  filterResponseContent,
   acquireStream,
   releaseStream,
   checkGlobalBudget,
 } from '../lib/security';
+import { logSecurityEvent } from '../lib/security-headers';
+import { evaluatePolicyScope } from '../lib/policy';
 import type { Content, Part } from '@google/genai';
 
 export { configureLimits, getLimits, getGlobalBudgetStatus } from '../lib/security';
 export type { RateLimits } from '../lib/security';
+export { evaluatePolicyScope } from '../lib/policy';
 
 export const FREE_DAILY_LIMIT = 5;
 
@@ -87,7 +92,20 @@ export function handleMiliChat(
   const message = validation.sanitizedMessage!;
   const history = validation.sanitizedHistory!;
 
-  // 3. Concurrent stream check
+  // 3. Scope and policy gate
+  const policyDecision = evaluatePolicyScope(message, history);
+  if (!policyDecision.allowed) {
+    return new Response(
+      JSON.stringify({
+        error: policyDecision.label,
+        message: policyDecision.message,
+        reason: policyDecision.reason,
+      }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
+
+  // 4. Concurrent stream check
   if (!acquireStream(context.userId)) {
     return new Response(
       JSON.stringify({
@@ -98,7 +116,7 @@ export function handleMiliChat(
     );
   }
 
-  // 4. Global Gemini budget check
+  // 5. Global Gemini budget check
   if (!checkGlobalBudget('gemini')) {
     releaseStream(context.userId);
     return new Response(
@@ -177,8 +195,10 @@ export function handleMiliChat(
               }
 
               if (part.text) {
-                fullResponse += part.text;
-                controller.enqueue(sseEvent({ type: 'text', content: part.text }));
+                // Filter response for accidentally leaked secrets before streaming to user
+                const safeText = filterResponseContent(part.text);
+                fullResponse += safeText;
+                controller.enqueue(sseEvent({ type: 'text', content: safeText }));
               }
 
               // Push ALL parts (including thoughtSignature) — Gemini 3 requires them
@@ -209,10 +229,16 @@ export function handleMiliChat(
               }
 
               toolsUsed.push(fc.name);
-              const result = await executeToolCall(fc.name, sanitizedArgs);
+              const rawResult = await executeToolCall(fc.name, sanitizedArgs);
+
+              // Sanitize tool output — defense against prompt injection via tool results
+              const { sanitized: result, injectionDetected } = sanitizeToolOutput(fc.name, rawResult);
+              if (injectionDetected) {
+                logSecurityEvent('tool_injection_detected', { tool: fc.name, userId: context.userId });
+              }
 
               controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
-              return { id: fc.id, name: fc.name, response: result };
+              return { id: fc.id, name: fc.name, response: result as Record<string, unknown> };
             }),
           );
 

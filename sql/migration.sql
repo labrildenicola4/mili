@@ -123,6 +123,40 @@ CREATE POLICY "Service role full access to value log"
   WITH CHECK (true);
 
 -- ============================================================
+-- Odds snapshots — line movement tracking (Moneyball Engine)
+-- Captured opportunistically when odds tools are called (zero extra API cost)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS mili_odds_snapshots (
+  id TEXT PRIMARY KEY,                          -- e.g. 'nba_401585123_2026-04-06T14'
+  sport TEXT NOT NULL,
+  game_id TEXT NOT NULL,
+  home_team TEXT NOT NULL,
+  away_team TEXT NOT NULL,
+  game_date TEXT NOT NULL,
+  home_ml_prob NUMERIC,                         -- De-vigged implied probability
+  away_ml_prob NUMERIC,
+  spread NUMERIC,                               -- Point spread (negative = home favored)
+  total NUMERIC,                                -- Over/Under line
+  bookmaker_count INTEGER,
+  snapshot_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_odds_snapshots_lookup
+  ON mili_odds_snapshots (sport, game_id, snapshot_at);
+
+CREATE INDEX IF NOT EXISTS idx_odds_snapshots_date
+  ON mili_odds_snapshots (sport, game_date);
+
+-- Service role only
+ALTER TABLE mili_odds_snapshots ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Service role full access to odds snapshots"
+  ON mili_odds_snapshots FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+-- ============================================================
 -- Helper: count today's queries for a user (ET day boundary)
 -- ============================================================
 CREATE OR REPLACE FUNCTION get_daily_query_count(p_user_id UUID)

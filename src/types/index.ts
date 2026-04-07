@@ -131,6 +131,19 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_tournament_profiles: 'profiling tournament teams',
   get_team_tournament_profile: 'building team profile',
   simulate_bracket: 'simulating the bracket',
+  // Advanced Analytics (Moneyball Engine)
+  get_advanced_stats: 'computing advanced stats',
+  get_market_odds: 'scanning sportsbook odds',
+  find_value_opportunities: 'scanning for value edges',
+  get_model_probability: 'running ensemble model',
+  get_prediction_calibration: 'checking calibration',
+  run_scoring_simulation: 'simulating scores',
+  get_schedule_factors: 'analyzing schedule factors',
+  // Moneyball — Player Impact, Line Movement, Performance
+  get_player_impact: 'analyzing player impact',
+  get_line_movement: 'tracking line movement',
+  get_value_record: 'pulling value edge record',
+  get_model_performance: 'loading Moneyball dashboard',
 };
 
 // Theme interface - Mili accepts this from the host app

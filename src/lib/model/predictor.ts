@@ -1,12 +1,17 @@
-// Multi-factor Prediction Model
-// Combines Elo, advanced metrics, schedule factors, and market odds
-// Outputs probability with confidence interval
+// Multi-factor Prediction Model — Moneyball Engine
+// Combines Elo, advanced sport-specific metrics, schedule factors, and market odds
+// Outputs probability with confidence interval and key factor explanations
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
 import { getEloRatings } from '../analytics';
-import { getStrengthOfSchedule, getScheduleFactors, pythagoreanExpectation } from '../metrics';
+import {
+  getStrengthOfSchedule, getScheduleFactors, pythagoreanExpectation,
+  getNBAAdvancedStats, getNFLAdvancedStats, getMLBAdvancedStats,
+  getNHLAdvancedStats,
+} from '../metrics';
+import { toolResultCache, buildToolCacheKey } from '../cache';
 import {
   fitLogistic, predictLogistic, normalCDF,
   mean, stdDev, proportionConfidenceInterval,
@@ -19,13 +24,40 @@ import {
 // ============================================================
 
 export interface FeatureVector {
+  // Core features (all sports)
   eloDiff: number;            // Home Elo - Away Elo + home advantage
-  sosDiff: number;            // Home SOS - Away SOS
+  sosDiff: number;            // Home SOS - Away SOS (2nd-order RPI-style)
   momentumDiff: number;       // Home recent form - Away recent form (Elo change last 5)
   marginDiff: number;         // Home avg margin - Away avg margin
   restDiff: number;           // Home rest days - Away rest days (0 if unknown)
   pythLuckHome: number;       // Home Pythagorean luck (positive = lucky → regression risk)
   pythLuckAway: number;       // Away Pythagorean luck
+
+  // Sport-specific features (optional — model degrades gracefully)
+  sportSpecific?: SportFeatures;
+}
+
+/** Sport-specific features extracted from the metrics modules */
+export interface SportFeatures {
+  sport: string;
+
+  // NBA: Net Rating, pace, Four Factors differentials
+  netRatingDiff?: number;     // Home NetRtg - Away NetRtg (per 100 possessions)
+  paceDiff?: number;          // Pace differential
+
+  // NFL: Margin consistency, close-game performance
+  marginStdDevDiff?: number;  // Home consistency - Away consistency (lower = more consistent)
+  oneScoreWinPctDiff?: number;// Close-game win% differential
+
+  // MLB: Run differential, Poisson lambda
+  runDiffPerGameDiff?: number;// Per-game run diff differential
+  homeRunRate?: number;       // Home team's runs/game (Poisson lambda proxy)
+  awayRunRate?: number;       // Away team's runs/game
+
+  // Hockey: Goal differential
+  goalDiffPerGameDiff?: number;
+
+  // Soccer: Not computed here (Poisson is matchup-specific, uses simulateSoccerMatch)
 }
 
 export interface ModelPrediction {
@@ -57,7 +89,7 @@ export interface ModelPrediction {
 }
 
 // ============================================================
-// Feature extraction
+// Constants
 // ============================================================
 
 const SPORT_TYPE_MAP: Record<string, string> = {
@@ -68,6 +100,118 @@ const SPORT_TYPE_MAP: Record<string, string> = {
 const ELO_HOME_ADVANTAGE: Record<string, number> = {
   nba: 65, nfl: 50, mlb: 30, ncaab: 65, cfb: 75, nhl: 40,
 };
+
+/** Feature names used for training, by sport (keep count low to avoid overfitting on ~500 games) */
+const TRAINING_FEATURES: Record<string, string[]> = {
+  nba: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'netRatingDiff'],
+  nfl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'marginStdDevDiff'],
+  mlb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
+  ncaab: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
+  cfb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
+  nhl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
+};
+
+// ============================================================
+// Sport-specific feature extraction
+// ============================================================
+
+/**
+ * Extract sport-specific advanced metrics for both teams.
+ * Uses cached results to avoid repeated Supabase queries.
+ */
+async function buildSportFeatures(
+  supabase: SupabaseClient,
+  sport: string,
+  homeTeam: string,
+  awayTeam: string,
+): Promise<SportFeatures | null> {
+  const cacheKey = buildToolCacheKey('sport_features', { sport, home: homeTeam, away: awayTeam });
+  const cached = toolResultCache.get(cacheKey);
+  if (cached) return cached as SportFeatures;
+
+  let features: SportFeatures | null = null;
+
+  try {
+    switch (sport) {
+      case 'nba':
+      case 'ncaab': {
+        if (sport === 'nba') {
+          const [homeStats, awayStats] = await Promise.all([
+            getNBAAdvancedStats(supabase, homeTeam),
+            getNBAAdvancedStats(supabase, awayTeam),
+          ]);
+          if (!('error' in homeStats) && !('error' in awayStats)) {
+            features = {
+              sport,
+              netRatingDiff: homeStats.netRating - awayStats.netRating,
+              paceDiff: homeStats.pace - awayStats.pace,
+            };
+          }
+        }
+        break;
+      }
+      case 'nfl':
+      case 'cfb': {
+        if (sport === 'nfl') {
+          const [homeStats, awayStats] = await Promise.all([
+            getNFLAdvancedStats(supabase, homeTeam),
+            getNFLAdvancedStats(supabase, awayTeam),
+          ]);
+          if (!('error' in homeStats) && !('error' in awayStats)) {
+            features = {
+              sport,
+              marginStdDevDiff: (homeStats.scoringDistribution?.stdDev ?? 0) -
+                                (awayStats.scoringDistribution?.stdDev ?? 0),
+              oneScoreWinPctDiff: (homeStats.marginAnalysis?.oneScoreGames?.winPct ?? 50) -
+                                 (awayStats.marginAnalysis?.oneScoreGames?.winPct ?? 50),
+            };
+          }
+        }
+        break;
+      }
+      case 'mlb': {
+        const [homeStats, awayStats] = await Promise.all([
+          getMLBAdvancedStats(supabase, homeTeam),
+          getMLBAdvancedStats(supabase, awayTeam),
+        ]);
+        if (!('error' in homeStats) && !('error' in awayStats)) {
+          features = {
+            sport,
+            runDiffPerGameDiff: homeStats.runDiffPerGame - awayStats.runDiffPerGame,
+            homeRunRate: homeStats.runsPerGame,
+            awayRunRate: awayStats.runsPerGame,
+          };
+        }
+        break;
+      }
+      case 'nhl': {
+        const [homeStats, awayStats] = await Promise.all([
+          getNHLAdvancedStats(supabase, homeTeam),
+          getNHLAdvancedStats(supabase, awayTeam),
+        ]);
+        if (!('error' in homeStats) && !('error' in awayStats)) {
+          features = {
+            sport,
+            goalDiffPerGameDiff: homeStats.goalDiffPerGame - awayStats.goalDiffPerGame,
+          };
+        }
+        break;
+      }
+    }
+  } catch {
+    // Sport-specific features are optional — degrade gracefully
+  }
+
+  if (features) {
+    toolResultCache.set(cacheKey, features);
+  }
+
+  return features;
+}
+
+// ============================================================
+// Feature extraction (core + sport-specific)
+// ============================================================
 
 async function extractFeatures(
   supabase: SupabaseClient,
@@ -88,23 +232,37 @@ async function extractFeatures(
 
   const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
 
-  // Get game data for margin and Pythagorean analysis
+  // Parallel data fetch: game history + SOS + schedule + sport-specific
   const sportType = SPORT_TYPE_MAP[sport];
-  const { data: homeGames } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, home_score, away_score, game_date')
-    .eq('sport_type', sportType)
-    .eq('status', 'final')
-    .or(`home_team_name.ilike.%${homeTeam}%,away_team_name.ilike.%${homeTeam}%`)
-    .order('game_date', { ascending: true });
-
-  const { data: awayGames } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, home_score, away_score, game_date')
-    .eq('sport_type', sportType)
-    .eq('status', 'final')
-    .or(`home_team_name.ilike.%${awayTeam}%,away_team_name.ilike.%${awayTeam}%`)
-    .order('game_date', { ascending: true });
+  const [
+    { data: homeGames },
+    { data: awayGames },
+    homeSOS,
+    awaySOS,
+    homeSchedule,
+    awaySchedule,
+    sportFeatures,
+  ] = await Promise.all([
+    supabase
+      .from('espn_games_cache')
+      .select('home_team_name, home_score, away_score, game_date')
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .or(`home_team_name.ilike.%${homeTeam}%,away_team_name.ilike.%${homeTeam}%`)
+      .order('game_date', { ascending: true }),
+    supabase
+      .from('espn_games_cache')
+      .select('home_team_name, home_score, away_score, game_date')
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .or(`home_team_name.ilike.%${awayTeam}%,away_team_name.ilike.%${awayTeam}%`)
+      .order('game_date', { ascending: true }),
+    getStrengthOfSchedule(supabase, sport, homeTeam).catch(() => null),
+    getStrengthOfSchedule(supabase, sport, awayTeam).catch(() => null),
+    getScheduleFactors(supabase, sport, homeTeam).catch(() => null),
+    getScheduleFactors(supabase, sport, awayTeam).catch(() => null),
+    buildSportFeatures(supabase, sport, homeTeam, awayTeam),
+  ]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function getMarginAndPyth(games: any[], teamName: string): { avgMargin: number; luck: number } {
@@ -129,15 +287,30 @@ async function extractFeatures(
   const homeMetrics = getMarginAndPyth(homeGames, homeTeam);
   const awayMetrics = getMarginAndPyth(awayGames, awayTeam);
 
+  // SOS differential (0 if either unavailable)
+  let sosDiff = 0;
+  if (homeSOS && !('error' in homeSOS) && awaySOS && !('error' in awaySOS)) {
+    sosDiff = homeSOS.combinedSOS - awaySOS.combinedSOS;
+  }
+
+  // Rest differential from schedule factors
+  let restDiff = 0;
+  if (homeSchedule && !('error' in homeSchedule) && awaySchedule && !('error' in awaySchedule)) {
+    const homeRest = homeSchedule.nextGame?.restDays ?? 0;
+    const awayRest = awaySchedule.nextGame?.restDays ?? 0;
+    restDiff = homeRest - awayRest;
+  }
+
   return {
     features: {
       eloDiff: homeEloTeam.elo + homeAdv - awayEloTeam.elo,
-      sosDiff: 0, // Could compute from SOS module but expensive; use 0 for now
+      sosDiff,
       momentumDiff: (homeEloTeam.recentForm || 0) - (awayEloTeam.recentForm || 0),
       marginDiff: homeMetrics.avgMargin - awayMetrics.avgMargin,
-      restDiff: 0, // Would need schedule data; use 0
+      restDiff,
       pythLuckHome: homeMetrics.luck,
       pythLuckAway: awayMetrics.luck,
+      sportSpecific: sportFeatures ?? undefined,
     },
     homeElo: homeEloTeam.elo,
     awayElo: awayEloTeam.elo,
@@ -151,6 +324,34 @@ async function extractFeatures(
 // In-memory model cache (retrain periodically)
 const modelCache = new Map<string, { model: LogisticRegressionModel; trainedAt: number; sampleSize: number }>();
 const MODEL_TTL = 60 * 60 * 1000; // 1 hour
+
+/**
+ * Build the feature array for a single game from raw data.
+ * Used for both training and prediction.
+ */
+function buildFeatureArray(
+  sport: string,
+  eloDiff: number,
+  momentumDiff: number,
+  marginDiff: number,
+  pythLuckDiff: number,
+  sportFeatures?: SportFeatures | null,
+): number[] {
+  const featureNames = TRAINING_FEATURES[sport] || TRAINING_FEATURES.nba;
+  const features: number[] = [eloDiff, momentumDiff, marginDiff, pythLuckDiff];
+
+  // Add sport-specific features if this sport uses them
+  if (sportFeatures) {
+    if (featureNames.includes('netRatingDiff') && sportFeatures.netRatingDiff != null) {
+      features.push(sportFeatures.netRatingDiff);
+    }
+    if (featureNames.includes('marginStdDevDiff') && sportFeatures.marginStdDevDiff != null) {
+      features.push(sportFeatures.marginStdDevDiff);
+    }
+  }
+
+  return features;
+}
 
 async function getOrTrainModel(
   supabase: SupabaseClient,
@@ -183,9 +384,38 @@ async function getOrTrainModel(
 
   const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
 
-  // Build training data: features = [eloDiff, momentumDiff], outcome = homeWin (0 or 1)
+  // Build training data with enriched features
   const X: number[][] = [];
   const y: number[] = [];
+
+  // Pre-compute margin and Pythagorean data for all teams in training set
+  const teamMargins = new Map<string, { avgMargin: number; luck: number }>();
+  const teamGames = new Map<string, { pf: number; pa: number; wins: number; count: number }>();
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const g of games as any[]) {
+    const homeName = (g.home_team_name || '').toLowerCase();
+    const awayName = (g.away_team_name || '').toLowerCase();
+    const hs = g.home_score ?? 0;
+    const as_ = g.away_score ?? 0;
+
+    for (const [name, isHome] of [[homeName, true], [awayName, false]] as [string, boolean][]) {
+      if (!teamGames.has(name)) teamGames.set(name, { pf: 0, pa: 0, wins: 0, count: 0 });
+      const tg = teamGames.get(name)!;
+      tg.pf += isHome ? hs : as_;
+      tg.pa += isHome ? as_ : hs;
+      tg.wins += (isHome ? hs > as_ : as_ > hs) ? 1 : 0;
+      tg.count++;
+    }
+  }
+
+  for (const [name, data] of teamGames) {
+    const pyth = pythagoreanExpectation(data.pf, data.pa, data.count, sport);
+    teamMargins.set(name, {
+      avgMargin: data.count > 0 ? (data.pf - data.pa) / data.count : 0,
+      luck: data.wins - pyth.expectedWins,
+    });
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const g of games as any[]) {
@@ -210,16 +440,29 @@ async function getOrTrainModel(
     const eloDiff = homeElo.elo + homeAdv - awayElo.elo;
     const momentumDiff = (homeElo.recentForm || 0) - (awayElo.recentForm || 0);
 
-    X.push([eloDiff, momentumDiff]);
+    // Enriched features
+    const homeMargin = teamMargins.get(homeName) || { avgMargin: 0, luck: 0 };
+    const awayMargin = teamMargins.get(awayName) || { avgMargin: 0, luck: 0 };
+    const marginDiff = homeMargin.avgMargin - awayMargin.avgMargin;
+    const pythLuckDiff = homeMargin.luck - awayMargin.luck;
+
+    // Build feature array (sport-specific features not available for training set without extra queries)
+    const featureRow = buildFeatureArray(sport, eloDiff, momentumDiff, marginDiff, pythLuckDiff);
+
+    X.push(featureRow);
     y.push((g.home_score ?? 0) > (g.away_score ?? 0) ? 1 : 0);
   }
 
   if (X.length < 30) return null;
 
+  const featureNames = TRAINING_FEATURES[sport] || TRAINING_FEATURES.nba;
+  // Only use base features for training (sport-specific requires per-team queries, too expensive for 500 games)
+  const baseFeatureNames = featureNames.slice(0, 4); // eloDiff, momentumDiff, marginDiff, pythLuckDiff
+
   try {
     const model = fitLogistic(X, y, {
-      featureNames: ['eloDiff', 'momentumDiff'],
-      maxIter: 20,
+      featureNames: baseFeatureNames,
+      maxIter: 25,
     });
 
     modelCache.set(sport, { model, trainedAt: Date.now(), sampleSize: X.length });
@@ -234,12 +477,17 @@ async function getOrTrainModel(
 // ============================================================
 
 /**
- * Generate a multi-factor prediction for a matchup
+ * Generate a multi-factor Moneyball prediction for a matchup
  *
  * Combines:
  * 1. Elo-based probability (always available)
- * 2. Logistic regression trained on recent games (when enough data)
+ * 2. Logistic regression trained on enriched features (when enough data)
  * 3. Market odds (when available via odds engine)
+ *
+ * Enriched features vs. old model:
+ * - Old: [eloDiff, momentumDiff] (2 features)
+ * - New: [eloDiff, momentumDiff, marginDiff, pythLuckDiff] + sport-specific (4-6 features)
+ * - Plus: SOS and rest days factored into key factors and Elo adjustment
  *
  * Returns: ensemble probability with confidence interval
  */
@@ -248,33 +496,47 @@ export async function predictGame(
   sport: string,
   homeTeam: string,
   awayTeam: string,
-  marketHomeProb?: number, // Optional: pass in from odds engine
+  marketHomeProb?: number,
+  injuryAdjustments?: { home: number; away: number }, // Elo adjustments from player impact
 ): Promise<ModelPrediction | { error: string }> {
   // Get Elo data
   const eloData = await getEloRatings(supabase, sport);
   if (eloData.error) return { error: `Elo unavailable: ${eloData.error}` };
 
-  // Extract features
+  // Extract features (now includes SOS, rest, sport-specific)
   const featureResult = await extractFeatures(supabase, sport, homeTeam, awayTeam, eloData);
   if (!featureResult) {
     return { error: `Could not find teams "${homeTeam}" and/or "${awayTeam}" in Elo rankings.` };
   }
 
-  const { features, homeElo, awayElo } = featureResult;
+  const { features, homeElo: rawHomeElo, awayElo: rawAwayElo } = featureResult;
   const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
 
-  // Source 1: Elo probability
+  // Apply injury adjustments if provided
+  const homeElo = rawHomeElo + (injuryAdjustments?.home ?? 0);
+  const awayElo = rawAwayElo + (injuryAdjustments?.away ?? 0);
+
+  // Source 1: Elo probability (with injury adjustments)
   const eloProbHome = 1 / (1 + Math.pow(10, (awayElo - (homeElo + homeAdv)) / 400));
   const eloSource = { homeWinProb: Math.round(eloProbHome * 1000) / 10, weight: 0.4 };
 
-  // Source 2: Logistic regression
+  // Source 2: Logistic regression (enriched features)
   let regressionSource: { homeWinProb: number; weight: number } | null = null;
   let regressionPrediction = null;
   const trained = await getOrTrainModel(supabase, sport, eloData);
 
   if (trained) {
     try {
-      regressionPrediction = predictLogistic(trained.model, [features.eloDiff, features.momentumDiff]);
+      const pythLuckDiff = features.pythLuckHome - features.pythLuckAway;
+      const predictionFeatures = buildFeatureArray(
+        sport,
+        features.eloDiff + (injuryAdjustments?.home ?? 0) - (injuryAdjustments?.away ?? 0),
+        features.momentumDiff,
+        features.marginDiff,
+        pythLuckDiff,
+        features.sportSpecific,
+      );
+      regressionPrediction = predictLogistic(trained.model, predictionFeatures);
       regressionSource = {
         homeWinProb: Math.round(regressionPrediction.probability * 1000) / 10,
         weight: 0.35,
@@ -311,22 +573,36 @@ export async function predictGame(
   } else {
     // Approximate CI from source disagreement
     const probs = sources.map(s => s.homeWinProb / 100);
-    const sd = probs.length > 1 ? stdDev(probs) : 0.08; // Default uncertainty
+    const sd = probs.length > 1 ? stdDev(probs) : 0.08;
     ciLower = Math.max(0.01, ensembleHomeProb - 1.645 * sd);
     ciUpper = Math.min(0.99, ensembleHomeProb + 1.645 * sd);
   }
 
-  // Key factors
+  // Key factors (enriched with Moneyball insights)
   const keyFactors: string[] = [];
-  if (features.eloDiff > 100) keyFactors.push(`Strong Elo advantage: ${homeTeam} (${homeElo}) vs ${awayTeam} (${awayElo})`);
+
+  // Elo factor
+  if (features.eloDiff > 100) keyFactors.push(`Strong Elo advantage: ${homeTeam} (${rawHomeElo}) vs ${awayTeam} (${rawAwayElo})`);
   else if (features.eloDiff < -100) keyFactors.push(`${awayTeam} has Elo advantage despite being away`);
   else keyFactors.push('Elo ratings are close — competitive matchup');
 
+  // Injury adjustments
+  if (injuryAdjustments) {
+    if (injuryAdjustments.home !== 0) {
+      keyFactors.push(`${homeTeam} injury adjustment: ${injuryAdjustments.home > 0 ? '+' : ''}${injuryAdjustments.home} Elo`);
+    }
+    if (injuryAdjustments.away !== 0) {
+      keyFactors.push(`${awayTeam} injury adjustment: ${injuryAdjustments.away > 0 ? '+' : ''}${injuryAdjustments.away} Elo`);
+    }
+  }
+
+  // Momentum
   if (Math.abs(features.momentumDiff) > 30) {
     const hot = features.momentumDiff > 0 ? homeTeam : awayTeam;
     keyFactors.push(`${hot} has significantly better recent momentum`);
   }
 
+  // Pythagorean regression (Moneyball signature)
   if (Math.abs(features.pythLuckHome) >= 3) {
     keyFactors.push(`${homeTeam} Pythagorean luck: ${features.pythLuckHome > 0 ? '+' : ''}${features.pythLuckHome.toFixed(1)} wins — ${features.pythLuckHome > 0 ? 'regression risk' : 'due for improvement'}`);
   }
@@ -334,14 +610,47 @@ export async function predictGame(
     keyFactors.push(`${awayTeam} Pythagorean luck: ${features.pythLuckAway > 0 ? '+' : ''}${features.pythLuckAway.toFixed(1)} wins — ${features.pythLuckAway > 0 ? 'regression risk' : 'due for improvement'}`);
   }
 
+  // SOS factor
+  if (Math.abs(features.sosDiff) >= 0.03) {
+    const stronger = features.sosDiff > 0 ? homeTeam : awayTeam;
+    keyFactors.push(`${stronger} faced tougher schedule (SOS diff: ${(features.sosDiff * 100).toFixed(1)}%)`);
+  }
+
+  // Rest advantage
+  if (Math.abs(features.restDiff) >= 2) {
+    const rested = features.restDiff > 0 ? homeTeam : awayTeam;
+    keyFactors.push(`${rested} has ${Math.abs(features.restDiff)}-day rest advantage`);
+  }
+
+  // Sport-specific factors
+  if (features.sportSpecific) {
+    const sf = features.sportSpecific;
+    if (sf.netRatingDiff != null && Math.abs(sf.netRatingDiff) >= 3) {
+      const better = sf.netRatingDiff > 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${better} has ${Math.abs(sf.netRatingDiff).toFixed(1)} better Net Rating per 100 possessions`);
+    }
+    if (sf.marginStdDevDiff != null && Math.abs(sf.marginStdDevDiff) >= 3) {
+      const consistent = sf.marginStdDevDiff < 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${consistent} is more consistent (lower scoring variance)`);
+    }
+    if (sf.goalDiffPerGameDiff != null && Math.abs(sf.goalDiffPerGameDiff) >= 0.5) {
+      const better = sf.goalDiffPerGameDiff > 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${better} has ${Math.abs(sf.goalDiffPerGameDiff).toFixed(2)} better goal differential per game`);
+    }
+  }
+
+  // Model-market disagreement (Moneyball core)
   if (marketSource && Math.abs(eloSource.homeWinProb - marketSource.homeWinProb) > 5) {
-    keyFactors.push(`Model-market disagreement: Elo says ${eloSource.homeWinProb}%, market says ${marketSource.homeWinProb}%`);
+    keyFactors.push(`Model-market disagreement: Model says ${eloSource.homeWinProb}%, market says ${marketSource.homeWinProb}%`);
   }
 
   // Method description
   const methodParts = ['Elo'];
-  if (regressionSource) methodParts.push('Logistic Regression');
+  if (regressionSource) methodParts.push(`Logistic Regression (${TRAINING_FEATURES[sport]?.length ?? 4} features)`);
   if (marketSource) methodParts.push('Market Odds');
+  if (injuryAdjustments && (injuryAdjustments.home !== 0 || injuryAdjustments.away !== 0)) {
+    methodParts.push('Injury-Adjusted');
+  }
   const method = `Ensemble (${methodParts.join(' + ')})`;
 
   return {

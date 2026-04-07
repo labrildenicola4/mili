@@ -10,7 +10,12 @@ export { createSupabaseHandlers } from './lib/supabase-handlers';
 export { getGeminiClient, getSystemPrompt, GEMINI_MODEL } from './lib/gemini';
 
 // Security
-export { checkRateLimit, validateChatInput, sanitizeToolArgs, sanitizeQueryArg } from './lib/security';
+export { checkRateLimit, validateChatInput, sanitizeToolArgs, sanitizeQueryArg, sanitizeToolOutput, filterResponseContent } from './lib/security';
+export {
+  withSecurityHeaders, withCorsHeaders, validateOrigin, handlePreflight,
+  validateRequest, safeErrorResponse, secureJsonResponse, logSecurityEvent,
+} from './lib/security-headers';
+export { evaluatePolicyScope, type PolicyDecision, type PolicyDecisionLabel } from './lib/policy';
 
 // Cache (for host app monitoring)
 export { ResponseCache } from './lib/cache';
@@ -86,7 +91,13 @@ export {
 } from './lib/metrics';
 
 // Multi-Factor Prediction Model
-export { predictGame, type ModelPrediction } from './lib/model';
+export { predictGame, type ModelPrediction, type FeatureVector, type SportFeatures } from './lib/model';
 
 // Value Detection Engine
 export { logValueEdge, gradeValueEdges, getValueRecord } from './lib/value/scanner';
+
+// Player Impact Engine
+export { getPlayerImpact, type PlayerImpact, type PlayerAbsence } from './lib/player-impact';
+
+// Line Movement Tracker
+export { captureOddsSnapshot, captureOddsBatch, getLineMovement, type LineMovement, type OddsSnapshot } from './lib/line-movement';

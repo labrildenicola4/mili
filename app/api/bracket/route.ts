@@ -5,6 +5,10 @@ import { buildTournamentProfiles } from '../../../src/lib/tournament-profile';
 import { getEloRatings } from '../../../src/lib/analytics';
 import { getAggregatedOdds } from '../../../src/lib/odds-aggregator';
 import { matchOddsToBracket } from '../../../src/lib/the-odds-api';
+import {
+  withSecurityHeaders, withCorsHeaders, validateOrigin,
+  handlePreflight, safeErrorResponse, secureJsonResponse,
+} from '../../../src/lib/security-headers';
 
 let supabase: ReturnType<typeof createClient> | null = null;
 
@@ -12,7 +16,7 @@ function getSupabase() {
   if (supabase) return supabase;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error('Missing Supabase env vars');
+  if (!url || !key) throw new Error('Server is not fully configured.');
   supabase = createClient(url, key);
   return supabase;
 }
@@ -98,10 +102,10 @@ function getHistoricalProb(seedTop: number, seedBottom: number): { prob: number;
 // ============================================================
 
 export interface OddsSource {
-  name: string;   // 'Sportsbook' | 'Market' | 'Elo' | 'History'
-  topWin: number; // percentage (0-100)
+  name: string;
+  topWin: number;
   desc: string;
-  color: string;  // hex color for frontend display
+  color: string;
 }
 
 export interface GameOdds {
@@ -112,37 +116,35 @@ export interface GameOdds {
   method: string;
 }
 
-// ============================================================
-// Weight scheme with explicit fallback logic
-// ============================================================
-
-// Colors per source
+// Weight scheme
 const SOURCE_COLORS = {
-  sportsbook: '#5a8c5a', // green
-  market: '#5a8c5a',     // green (same family as sportsbook)
-  elo: '#5a7a9c',        // blue
-  history: '#c4a35a',    // gold
+  sportsbook: '#5a8c5a',
+  market: '#5a8c5a',
+  elo: '#5a7a9c',
+  history: '#c4a35a',
 };
 
 function getWeights(available: { sportsbook: boolean; market: boolean; elo: boolean; history: boolean }) {
   const { sportsbook, market } = available;
-  // Weights calibrated to predictive accuracy + source independence.
-  // Markets are the best single predictor (Brier ~0.19). Our Elo is basic
-  // (no preseason priors, single K-factor) and correlated with History,
-  // so both get reduced weight to avoid double-counting the same signal.
   if (sportsbook && market)   return { sportsbook: 0.50, market: 0.20, elo: 0.10, history: 0.20 };
   if (sportsbook && !market)  return { sportsbook: 0.60, market: 0,    elo: 0.15, history: 0.25 };
   if (!sportsbook && market)  return { sportsbook: 0,    market: 0.55, elo: 0.15, history: 0.30 };
-  // No market data — History is better calibrated than our basic Elo,
-  // but Elo can distinguish within seeds (strong 5-seed vs weak 5-seed).
   return { sportsbook: 0, market: 0, elo: 0.40, history: 0.60 };
 }
 
 // ============================================================
-// GET handler
+// Route handlers
 // ============================================================
 
-export async function GET(_req: NextRequest) {
+export async function OPTIONS() {
+  return handlePreflight();
+}
+
+export async function GET(req: NextRequest) {
+  // CORS validation
+  const corsBlock = validateOrigin(req);
+  if (corsBlock) return corsBlock;
+
   try {
     const sb = getSupabase();
 
@@ -152,7 +154,6 @@ export async function GET(_req: NextRequest) {
       getEloRatings(sb, 'ncaab'),
     ]);
 
-    // Build Elo lookup map — key by name, abbrev, and first word for fuzzy matching
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const eloMap = new Map<string, any>();
     if (eloData?.topTeams) {
@@ -160,13 +161,11 @@ export async function GET(_req: NextRequest) {
       for (const t of eloData.topTeams as any[]) {
         eloMap.set(t.name.toLowerCase(), t);
         if (t.abbrev) eloMap.set(t.abbrev.toLowerCase(), t);
-        // Also key by first word (e.g. "duke" from "Duke Blue Devils")
         const first = t.name.toLowerCase().split(' ')[0];
         if (first.length >= 4 && !eloMap.has(first)) eloMap.set(first, t);
       }
     }
 
-    // Lookup helper: tries exact name, abbrev, then first word
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     function findElo(name: string, abbrev?: string | null): any | null {
       const n = name.toLowerCase();
@@ -182,7 +181,6 @@ export async function GET(_req: NextRequest) {
     if (bracket?.rounds) {
       const r64Games = bracket.rounds['Round of 64'] || [];
 
-      // Fetch sportsbook odds ONCE (single API call, cached 30 min)
       let sportsbookMap: Map<string, { topWinProb: number; desc: string }>;
       try {
         sportsbookMap = await matchOddsToBracket(r64Games);
@@ -197,7 +195,6 @@ export async function GET(_req: NextRequest) {
         const sources: OddsSource[] = [];
         const available = { sportsbook: false, market: false, elo: false, history: false };
 
-        // Determine top/bottom (lower seed number = top)
         const hSeed = g.homeSeed ?? 99, aSeed = g.awaySeed ?? 99;
         const topIsHome = hSeed <= aSeed;
         const topName = topIsHome ? g.homeTeam : g.awayTeam;
@@ -207,10 +204,8 @@ export async function GET(_req: NextRequest) {
         const topAbbrev = topIsHome ? g.homeAbbrev : g.awayAbbrev;
         const bottomAbbrev = topIsHome ? g.awayAbbrev : g.homeAbbrev;
 
-        // Collect raw probabilities per source (for pooling after weight determination)
         const rawProbs: Record<string, number> = {};
 
-        // --- Source 1: Historical seed-vs-seed ---
         if (topSeed && bottomSeed) {
           const hist = getHistoricalProb(topSeed, bottomSeed);
           const pct = Math.round(hist.prob * 1000) / 10;
@@ -219,7 +214,6 @@ export async function GET(_req: NextRequest) {
           available.history = true;
         }
 
-        // --- Source 2: Elo model (neutral site) ---
         const topElo = findElo(topName, topAbbrev);
         const bottomElo = findElo(bottomName, bottomAbbrev);
         if (topElo && bottomElo) {
@@ -228,8 +222,7 @@ export async function GET(_req: NextRequest) {
           const prob = spreadToProb(spread);
           const pct = Math.round(prob * 1000) / 10;
           sources.push({
-            name: 'Elo',
-            topWin: pct,
+            name: 'Elo', topWin: pct,
             desc: `${topElo.elo.toFixed(0)} vs ${bottomElo.elo.toFixed(0)} (spread: ${spread > 0 ? '+' : ''}${spread.toFixed(1)})`,
             color: SOURCE_COLORS.elo,
           });
@@ -237,7 +230,6 @@ export async function GET(_req: NextRequest) {
           available.elo = true;
         }
 
-        // --- Source 3: Polymarket ---
         try {
           const agg = await getAggregatedOdds(
             sb, 'ncaab', g.homeTeam, g.awayTeam, g.date,
@@ -247,30 +239,24 @@ export async function GET(_req: NextRequest) {
           if (polySrc) {
             const topWinRaw = topIsHome ? polySrc.homeWin : polySrc.awayWin;
             sources.push({
-              name: 'Market',
-              topWin: Math.round(topWinRaw * 10) / 10,
-              desc: 'Polymarket prediction price (devigged)',
-              color: SOURCE_COLORS.market,
+              name: 'Market', topWin: Math.round(topWinRaw * 10) / 10,
+              desc: 'Polymarket prediction price (devigged)', color: SOURCE_COLORS.market,
             });
             rawProbs.market = topWinRaw / 100;
             available.market = true;
           }
         } catch { /* Polymarket unavailable */ }
 
-        // --- Source 4: Sportsbook (The Odds API) ---
         const sbOdds = sportsbookMap.get(g.gameId);
         if (sbOdds) {
           sources.push({
-            name: 'Sportsbook',
-            topWin: Math.round(sbOdds.topWinProb * 1000) / 10,
-            desc: sbOdds.desc,
-            color: SOURCE_COLORS.sportsbook,
+            name: 'Sportsbook', topWin: Math.round(sbOdds.topWinProb * 1000) / 10,
+            desc: sbOdds.desc, color: SOURCE_COLORS.sportsbook,
           });
           rawProbs.sportsbook = sbOdds.topWinProb;
           available.sportsbook = true;
         }
 
-        // --- Combine using log-odds pooling with context-aware weights ---
         const weights = getWeights(available);
         const poolInputs: { prob: number; weight: number }[] = [];
 
@@ -296,22 +282,17 @@ export async function GET(_req: NextRequest) {
         }
 
         const topWin = Math.round(topWinProb * 1000) / 10;
-
         oddsMap[g.gameId] = {
-          topWin,
-          bottomWin: Math.round((100 - topWin) * 10) / 10,
-          sources,
-          confidence: sources.length >= 3 ? 'high' : sources.length === 2 ? 'medium' : 'low',
-          method,
+          topWin, bottomWin: Math.round((100 - topWin) * 10) / 10,
+          sources, confidence: sources.length >= 3 ? 'high' : sources.length === 2 ? 'medium' : 'low', method,
         };
       });
 
       await Promise.all(oddsPromises);
     }
 
-    return Response.json({ bracket, profiles, odds: oddsMap });
+    return withCorsHeaders(secureJsonResponse({ bracket, profiles, odds: oddsMap }));
   } catch (error) {
-    const msg = error instanceof Error ? error.message : 'Unknown error';
-    return Response.json({ error: msg }, { status: 500 });
+    return withCorsHeaders(safeErrorResponse(error, 'bracket'));
   }
 }

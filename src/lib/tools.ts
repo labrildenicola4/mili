@@ -807,6 +807,59 @@ const get_schedule_factors: FunctionDeclaration = {
 };
 
 // ============================================================
+// Moneyball Engine — Player Impact, Line Movement, Performance
+// ============================================================
+
+const get_player_impact: FunctionDeclaration = {
+  name: 'get_player_impact',
+  description: 'Get the Elo impact of player injuries, absences, and rest/fatigue for a team. Returns per-player Elo adjustments (superstar, all-star, starter tiers), rest factor, and an overall adjusted Elo rating. Use this to quantify how missing players change win probability.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      team: { type: 'string', description: 'Team name' },
+      opponent: { type: 'string', description: 'Optional opponent name for context' },
+    },
+    required: ['sport', 'team'],
+  },
+};
+
+const get_line_movement: FunctionDeclaration = {
+  name: 'get_line_movement',
+  description: 'Track opening vs current odds for games. Detects sharp money signals: reverse line movement, steam moves, and significant probability shifts. Requires odds snapshots to have been captured over time — more data points = better signal. Zero extra API calls.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      game_id: { type: 'string', description: 'Optional specific game ID. If omitted, returns movement for all today\'s games.' },
+    },
+    required: ['sport'],
+  },
+};
+
+const get_value_record: FunctionDeclaration = {
+  name: 'get_value_record',
+  description: 'Get Mili\'s historical value edge tracking record — hit rate, average edge, average EV, ROI, broken down by sport. Shows how the model\'s detected edges have actually performed against outcomes.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Optional: filter to specific sport (nba, nfl, mlb, etc.)' },
+    },
+  },
+};
+
+const get_model_performance: FunctionDeclaration = {
+  name: 'get_model_performance',
+  description: 'Full Moneyball dashboard — combines prediction accuracy, value edge ROI, calibration metrics (Brier score), and recent form. The complete picture of how the model is performing. Use when asked "how accurate are you?" or "what\'s your track record?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Optional: filter to specific sport' },
+    },
+  },
+};
+
+// ============================================================
 // Export all declarations
 // ============================================================
 
@@ -850,6 +903,8 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   get_advanced_stats, get_market_odds, find_value_opportunities,
   get_model_probability, get_prediction_calibration, run_scoring_simulation,
   get_schedule_factors,
+  // Moneyball — Player Impact, Line Movement, Performance
+  get_player_impact, get_line_movement, get_value_record, get_model_performance,
 ];
 
 // ============================================================

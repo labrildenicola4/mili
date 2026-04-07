@@ -1133,7 +1133,16 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
       const { getMarketOdds } = await import('./odds-engine');
       const result = await getMarketOdds(args.sport);
-      if (!('error' in result)) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      if (!('error' in result)) {
+        toolResultCache.set(cacheKey, result, 5 * 60_000);
+        // Capture odds snapshot for line movement tracking (zero extra API calls)
+        try {
+          const { captureOddsBatch } = await import('./line-movement');
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const events = (result as any).games || (result as any).events || [];
+          if (events.length > 0) captureOddsBatch(supabase, args.sport, events).catch(() => {});
+        } catch { /* snapshot is optional */ }
+      }
       return result;
     },
 
@@ -1212,5 +1221,86 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (!('error' in result)) toolResultCache.set(cacheKey, result, 30 * 60_000);
       return result;
     },
+
+    // ============================================================
+    // Moneyball Engine — Player Impact, Line Movement, Performance
+    // ============================================================
+
+    get_player_impact: async (args: { sport: string; team: string; opponent?: string }) => {
+      const cacheKey = `impact:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getPlayerImpact } = await import('./player-impact');
+      const result = await getPlayerImpact(supabase, args.sport, args.team, args.opponent);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 15 * 60_000); // 15 min
+      return result;
+    },
+
+    get_line_movement: async (args: { sport: string; game_id?: string }) => {
+      const cacheKey = `linemove:${args.sport}:${args.game_id || 'all'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getLineMovement } = await import('./line-movement');
+      const result = await getLineMovement(supabase, args.sport, args.game_id);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 5 * 60_000); // 5 min (odds move fast)
+      return result;
+    },
+
+    get_value_record: async (args: { sport?: string }) => {
+      const cacheKey = `valrec:${args.sport || 'all'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getValueRecord } = await import('./value/scanner');
+      const result = await getValueRecord(supabase, args.sport);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
+
+    get_model_performance: async (args: { sport?: string }) => {
+      const cacheKey = `perf:${args.sport || 'all'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      // Combine prediction record + value record + calibration
+      const [predRecord, valRecord] = await Promise.all([
+        getPredictionRecord(supabase, args.sport),
+        import('./value/scanner').then(m => m.getValueRecord(supabase, args.sport)),
+      ]);
+
+      const result = {
+        predictions: 'error' in predRecord ? null : predRecord,
+        valueEdges: 'error' in valRecord ? null : valRecord,
+        summary: buildPerformanceSummary(predRecord, valRecord),
+      };
+
+      toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
   };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildPerformanceSummary(predRecord: any, valRecord: any): string {
+  const parts: string[] = [];
+
+  if (predRecord && !('error' in predRecord)) {
+    const acc = predRecord.overall?.accuracy;
+    const brier = predRecord.overall?.brierScore;
+    if (acc != null) parts.push(`Prediction accuracy: ${acc}%`);
+    if (brier != null) parts.push(`Brier score: ${brier} (${brier < 0.2 ? 'excellent' : brier < 0.25 ? 'good' : 'needs work'})`);
+    if (predRecord.overall?.total) parts.push(`Total predictions: ${predRecord.overall.total}`);
+  }
+
+  if (valRecord && !('error' in valRecord)) {
+    if (valRecord.hitRate) parts.push(`Value edge hit rate: ${valRecord.hitRate}%`);
+    if (valRecord.avgEV) parts.push(`Average EV: ${valRecord.avgEV > 0 ? '+' : ''}${valRecord.avgEV}%`);
+    if (valRecord.total) parts.push(`Total edges tracked: ${valRecord.total} (${valRecord.wins}W-${valRecord.losses}L, ${valRecord.pending} pending)`);
+  }
+
+  return parts.length > 0
+    ? parts.join(' | ')
+    : 'No performance data yet — predictions and value edges need to accumulate before metrics are meaningful.';
 }
