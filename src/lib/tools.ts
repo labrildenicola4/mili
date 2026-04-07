@@ -713,6 +713,100 @@ const simulate_bracket: FunctionDeclaration = {
 };
 
 // ============================================================
+// Advanced Analytics Tools (Moneyball Engine)
+// ============================================================
+
+const get_advanced_stats: FunctionDeclaration = {
+  name: 'get_advanced_stats',
+  description: 'Get advanced analytics for a team: Offensive/Defensive Rating, Net Rating, Four Factors (NBA), Pythagorean expected wins, scoring distributions, Poisson goal models (soccer/hockey/MLB), margin analysis, and consistency metrics. Shows where a team is lucky, unlucky, or due for regression.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      team: { type: 'string', description: 'Team name (e.g., "Lakers", "Chiefs", "Yankees")' },
+    },
+    required: ['sport', 'team'],
+  },
+};
+
+const get_market_odds: FunctionDeclaration = {
+  name: 'get_market_odds',
+  description: 'Get multi-sportsbook odds analysis for all games in a sport. Returns consensus lines, best available odds per book, vig analysis (which books are sharpest), spreads, and totals from 10+ sportsbooks. Works for NBA, NFL, MLB, NHL, NCAAB, CFB, and soccer.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl, soccer' },
+    },
+    required: ['sport'],
+  },
+};
+
+const find_value_opportunities: FunctionDeclaration = {
+  name: 'find_value_opportunities',
+  description: 'Scan today\'s games for value: compares Mili\'s model probability to sportsbook consensus. Returns expected value (EV), Kelly fraction, and edge magnitude for games where the model disagrees with the market by 3%+. This is statistical analysis, not betting advice.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+    },
+    required: ['sport'],
+  },
+};
+
+const get_model_probability: FunctionDeclaration = {
+  name: 'get_model_probability',
+  description: 'Get Mili\'s multi-factor probability for a specific matchup. Combines Elo ratings and logistic regression (trained on this season\'s games) into an ensemble prediction with a 90% confidence interval. Market odds are included when available from The Odds API. Shows which factors drove the prediction and where sources agree or disagree.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      home_team: { type: 'string', description: 'Home team name' },
+      away_team: { type: 'string', description: 'Away team name' },
+    },
+    required: ['sport', 'home_team', 'away_team'],
+  },
+};
+
+const get_prediction_calibration: FunctionDeclaration = {
+  name: 'get_prediction_calibration',
+  description: 'Get Mili\'s prediction accuracy metrics: Brier score, Brier Skill Score, calibration curve (predicted vs. actual win rate per bucket), sharpness, overall record, accuracy by sport, by confidence level, and by method. Requires graded predictions in the database to produce meaningful results.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Optional sport filter. Omit for all sports.' },
+    },
+  },
+};
+
+const run_scoring_simulation: FunctionDeclaration = {
+  name: 'run_scoring_simulation',
+  description: 'Run a Poisson/Monte Carlo scoring simulation for a matchup. Returns exact score probabilities (e.g., P(2-1) = 8.3%), over/under probabilities for common totals, margin of victory distribution, and BTTS (both teams to score) probability. Best for soccer, hockey, and baseball where Poisson models excel.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: mlb, nhl, or soccer' },
+      home_team: { type: 'string', description: 'Home team name' },
+      away_team: { type: 'string', description: 'Away team name' },
+      league_code: { type: 'string', description: 'Soccer league code (e.g., "PL" for Premier League). Required for soccer.' },
+    },
+    required: ['sport', 'home_team', 'away_team'],
+  },
+};
+
+const get_schedule_factors: FunctionDeclaration = {
+  name: 'get_schedule_factors',
+  description: 'Analyze schedule and rest factors for a team: rest days before next game, historical performance by rest days (0-5+), back-to-back record, home/away efficiency gap with statistical significance test, and opponent rest days when available.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      team: { type: 'string', description: 'Team name' },
+    },
+    required: ['sport', 'team'],
+  },
+};
+
+// ============================================================
 // Export all declarations
 // ============================================================
 
@@ -752,6 +846,10 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   get_march_madness_predictions, get_march_madness_recap, get_march_madness_stats,
   // Tournament Analytics
   get_tournament_profiles, get_team_tournament_profile, simulate_bracket,
+  // Advanced Analytics (Moneyball Engine)
+  get_advanced_stats, get_market_odds, find_value_opportunities,
+  get_model_probability, get_prediction_calibration, run_scoring_simulation,
+  get_schedule_factors,
 ];
 
 // ============================================================

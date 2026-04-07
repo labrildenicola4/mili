@@ -154,6 +154,7 @@ export function handleMiliChat(
               systemInstruction: getSystemPrompt(body.mode),
               tools: [
                 { functionDeclarations: TOOL_DECLARATIONS },
+                { googleSearch: {} },
               ],
             },
           });
@@ -224,6 +225,42 @@ export function handleMiliChat(
 
           currentContents.push({ role: 'model', parts: modelParts });
           currentContents.push({ role: 'user', parts: functionResponseParts });
+        }
+
+        // Safety net: if the loop finished with tool data but no text,
+        // make one final Gemini call WITHOUT tools to force a text response
+        if (!fullResponse.trim() && toolsUsed.length > 0) {
+          try {
+            const finalResponse = await ai.models.generateContentStream({
+              model: GEMINI_MODEL,
+              contents: [
+                ...currentContents,
+                { role: 'user', parts: [{ text: 'Now answer my original question using the data you just retrieved. Be analytical — show what data you used and walk through your reasoning.' }] },
+              ],
+              config: {
+                systemInstruction: getSystemPrompt(body.mode),
+                // No tools — force a text-only response
+              },
+            });
+            for await (const chunk of finalResponse) {
+              const parts = chunk.candidates?.[0]?.content?.parts || [];
+              for (const part of parts) {
+                if (part.text) {
+                  fullResponse += part.text;
+                  controller.enqueue(sseEvent({ type: 'text', content: part.text }));
+                }
+              }
+            }
+          } catch (finalErr) {
+            console.error('Mili: Final response generation failed:', finalErr);
+          }
+        }
+
+        // Last resort: if still no text after everything, send a fallback
+        if (!fullResponse.trim()) {
+          const fallback = "I pulled some data but couldn't put together a response. Could you rephrase your question? I'll take another crack at it.";
+          fullResponse = fallback;
+          controller.enqueue(sseEvent({ type: 'text', content: fallback }));
         }
 
         // Log the query

@@ -85,6 +85,44 @@ CREATE POLICY "Service role full access to predictions"
   WITH CHECK (true);
 
 -- ============================================================
+-- Value edge tracking — Mili logs model-vs-market edges and grades them
+-- ============================================================
+CREATE TABLE IF NOT EXISTS mili_value_log (
+  id TEXT PRIMARY KEY,                          -- e.g. 'nba_401585123_home'
+  sport TEXT NOT NULL,
+  game_id TEXT NOT NULL,
+  home_team TEXT NOT NULL,
+  away_team TEXT NOT NULL,
+  game_date DATE NOT NULL,
+  value_side TEXT NOT NULL CHECK (value_side IN ('home', 'away')),
+  model_prob NUMERIC NOT NULL,
+  market_prob NUMERIC NOT NULL,
+  edge NUMERIC NOT NULL,
+  ev NUMERIC NOT NULL,
+  best_odds NUMERIC NOT NULL,
+  kelly_fraction NUMERIC NOT NULL,
+  detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Grading (filled in after game completes)
+  result TEXT CHECK (result IN ('win', 'loss')),
+  graded_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_mili_value_log_sport_date
+  ON mili_value_log (sport, game_date);
+
+CREATE INDEX IF NOT EXISTS idx_mili_value_log_ungraded
+  ON mili_value_log (sport) WHERE result IS NULL;
+
+-- Service role only
+ALTER TABLE mili_value_log ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Service role full access to value log"
+  ON mili_value_log FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+-- ============================================================
 -- Helper: count today's queries for a user (ET day boundary)
 -- ============================================================
 CREATE OR REPLACE FUNCTION get_daily_query_count(p_user_id UUID)

@@ -1084,5 +1084,133 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
       return result;
     },
+
+    // ============================================================
+    // Advanced Analytics (Moneyball Engine)
+    // ============================================================
+
+    get_advanced_stats: async (args: { sport: string; team: string }) => {
+      const cacheKey = `adv:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      let result;
+      switch (args.sport) {
+        case 'nba':
+        case 'ncaab': {
+          const { getNBAAdvancedStats } = await import('./metrics/nba');
+          result = await getNBAAdvancedStats(supabase, args.team);
+          break;
+        }
+        case 'nfl':
+        case 'cfb': {
+          const { getNFLAdvancedStats } = await import('./metrics/nfl');
+          result = await getNFLAdvancedStats(supabase, args.team);
+          break;
+        }
+        case 'mlb': {
+          const { getMLBAdvancedStats } = await import('./metrics/mlb');
+          result = await getMLBAdvancedStats(supabase, args.team);
+          break;
+        }
+        case 'nhl': {
+          const { getNHLAdvancedStats } = await import('./metrics/hockey');
+          result = await getNHLAdvancedStats(supabase, args.team);
+          break;
+        }
+        default:
+          result = { error: `Advanced stats not available for sport: ${args.sport}` };
+      }
+
+      if (result && !('error' in result)) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+
+    get_market_odds: async (args: { sport: string }) => {
+      const cacheKey = `market:${args.sport}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getMarketOdds } = await import('./odds-engine');
+      const result = await getMarketOdds(args.sport);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      return result;
+    },
+
+    find_value_opportunities: async (args: { sport: string }) => {
+      const { scanForValue } = await import('./odds-engine');
+      return await scanForValue(supabase, args.sport);
+    },
+
+    get_model_probability: async (args: { sport: string; home_team: string; away_team: string }) => {
+      const cacheKey = `model:${args.sport}:${args.home_team}:${args.away_team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      // Fetch market odds so the ensemble actually includes them
+      let marketHomeProb: number | undefined;
+      try {
+        const { getGameOdds, toOddsSport } = await import('./the-odds-api');
+        const oddsSport = toOddsSport(args.sport);
+        if (oddsSport) {
+          const odds = await getGameOdds(oddsSport, args.home_team, args.away_team);
+          if (odds) marketHomeProb = odds.homeWinProb;
+        }
+      } catch {
+        // Odds unavailable — predictor falls back to Elo + regression
+      }
+
+      const { predictGame } = await import('./model');
+      const result = await predictGame(supabase, args.sport, args.home_team, args.away_team, marketHomeProb);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      return result;
+    },
+
+    get_prediction_calibration: async (args: { sport?: string }) => {
+      const { getPredictionRecord } = await import('./predictions');
+      return await getPredictionRecord(supabase, args.sport);
+    },
+
+    run_scoring_simulation: async (args: { sport: string; home_team: string; away_team: string; league_code?: string }) => {
+      const cacheKey = `sim:${args.sport}:${args.home_team}:${args.away_team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      let result;
+      switch (args.sport) {
+        case 'soccer': {
+          const { simulateSoccerMatch } = await import('./metrics/soccer');
+          if (!args.league_code) return { error: 'league_code is required for soccer simulations.' };
+          result = await simulateSoccerMatch(supabase, args.home_team, args.away_team, args.league_code);
+          break;
+        }
+        case 'nhl': {
+          const { simulateNHLGame } = await import('./metrics/hockey');
+          result = await simulateNHLGame(supabase, args.home_team, args.away_team);
+          break;
+        }
+        case 'mlb': {
+          const { simulateMLBGame } = await import('./metrics/mlb');
+          result = await simulateMLBGame(supabase, args.home_team, args.away_team);
+          break;
+        }
+        default:
+          result = { error: `Scoring simulation works best for soccer, hockey, and baseball. For ${args.sport}, use get_model_probability instead.` };
+      }
+
+      if (result && !('error' in result)) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+
+    get_schedule_factors: async (args: { sport: string; team: string }) => {
+      const cacheKey = `sched:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getScheduleFactors } = await import('./metrics/common');
+      const result = await getScheduleFactors(supabase, args.sport, args.team);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
   };
 }

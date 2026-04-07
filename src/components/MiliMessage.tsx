@@ -72,13 +72,18 @@ export function MiliMessage({ message, theme, darkMode, isStreaming }: MiliMessa
           }),
         }}
       >
-        {isUser ? message.content : renderContent(message.content)}
-        {isStreaming && !isUser && message.content === '' && (
-          <span className="inline-flex gap-1" style={{ opacity: 0.5 }}>
-            <span className="animate-pulse">.</span>
-            <span className="animate-pulse" style={{ animationDelay: '0.2s' }}>.</span>
-            <span className="animate-pulse" style={{ animationDelay: '0.4s' }}>.</span>
-          </span>
+        {isUser ? message.content : (
+          message.content ? renderContent(message.content) : (
+            isStreaming ? (
+              <span className="inline-flex gap-1" style={{ opacity: 0.5 }}>
+                <span className="animate-pulse">.</span>
+                <span className="animate-pulse" style={{ animationDelay: '0.2s' }}>.</span>
+                <span className="animate-pulse" style={{ animationDelay: '0.4s' }}>.</span>
+              </span>
+            ) : (
+              <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Hmm, I couldn&apos;t generate a response. Try asking again.</span>
+            )
+          )
         )}
       </div>
     </div>

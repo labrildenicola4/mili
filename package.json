@@ -2,8 +2,20 @@
   "name": "@ball-knowledge/mili",
   "version": "0.1.0",
   "description": "Mili - AI Sports Assistant powered by Gemini",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "dist/server.js",
+  "types": "dist/server.d.ts",
+  "exports": {
+    "./client": {
+      "import": "./dist/client.mjs",
+      "require": "./dist/client.js",
+      "types": "./dist/client.d.ts"
+    },
+    "./server": {
+      "import": "./dist/server.mjs",
+      "require": "./dist/server.js",
+      "types": "./dist/server.d.ts"
+    }
+  },
   "files": [
     "dist",
     "src"

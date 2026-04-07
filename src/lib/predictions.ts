@@ -5,6 +5,8 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
+import { calibrationReport } from './math';
+
 export interface Prediction {
   sport: string;
   gameId: string;
@@ -121,7 +123,8 @@ export async function gradePredictions(supabase: SupabaseClient, sport: string, 
 }
 
 /**
- * Get Mili's prediction record (accuracy stats).
+ * Get Mili's prediction record with proper calibration metrics.
+ * Includes Brier score, calibration curve, and win-rate breakdowns.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function getPredictionRecord(supabase: SupabaseClient, sport?: string): Promise<any> {
@@ -137,6 +140,17 @@ export async function getPredictionRecord(supabase: SupabaseClient, sport?: stri
     return { error: error.message };
   }
   if (!data?.length) return { message: 'No graded predictions yet.' };
+
+  // Build forecast/outcome arrays for proper calibration math
+  const forecasts: number[] = [];
+  const outcomes: number[] = [];
+  for (const p of data) {
+    forecasts.push(p.confidence / 100); // Convert 0-100 to 0-1
+    outcomes.push(p.correct ? 1 : 0);
+  }
+
+  // Proper calibration metrics via the math library
+  const calibration = calibrationReport(forecasts, outcomes);
 
   // Overall stats
   const total = data.length;
@@ -156,7 +170,6 @@ export async function getPredictionRecord(supabase: SupabaseClient, sport?: stri
 
   // By confidence bucket
   const byConfidence: Record<string, { total: number; correct: number; pct: number }> = {};
-  const buckets = ['50-59%', '60-69%', '70-79%', '80%+'];
   for (const p of data) {
     const conf = p.confidence;
     const bucket = conf >= 80 ? '80%+' : conf >= 70 ? '70-79%' : conf >= 60 ? '60-69%' : '50-59%';
@@ -187,6 +200,14 @@ export async function getPredictionRecord(supabase: SupabaseClient, sport?: stri
 
   return {
     overall: { total, correct: correctCount, accuracy: overallPct },
+    calibration: {
+      brierScore: Math.round(calibration.brierScore * 10000) / 10000,
+      brierSkillScore: Math.round(calibration.brierSkillScore * 10000) / 10000,
+      rating: calibration.rating,
+      sharpness: Math.round(calibration.sharpness * 10000) / 10000,
+      calibrationCurve: calibration.calibrationCurve,
+      baseRate: Math.round(calibration.baseRate * 1000) / 10,
+    },
     bySport,
     byConfidence,
     byMethod,
