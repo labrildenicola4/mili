@@ -148,7 +148,7 @@ const get_nfl_team_stats: FunctionDeclaration = {
 
 const get_mlb_games: FunctionDeclaration = {
   name: 'get_mlb_games',
-  description: 'Get MLB games for a specific date or today. Returns scores, innings, line score, hits, errors, and current at-bat situation for live games.',
+  description: 'Get MLB games for a specific date or today. Returns scores, probable pitchers, linescore (inning-by-inning), current inning state, count, and outs for live games.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -159,11 +159,11 @@ const get_mlb_games: FunctionDeclaration = {
 
 const get_mlb_game_details: FunctionDeclaration = {
   name: 'get_mlb_game_details',
-  description: 'Get detailed MLB box score including per-player batting stats (AVG, HR, RBI, H, R, BB, K, OBP, SLG, OPS) and pitching stats (IP, ERA, K, BB, H, R, ER, W/L/S).',
+  description: 'Get detailed MLB box score including full batting order with per-player stats (AVG, HR, RBI, H, R, BB, K, OBP, SLG, OPS) and pitching lines (IP, ERA, K, BB, H, R, ER, pitch count, W/L/S).',
   parametersJsonSchema: {
     type: 'object',
     properties: {
-      game_id: { type: 'string', description: 'ESPN game ID' },
+      game_id: { type: 'string', description: 'MLB game ID (gamePk). Get this from get_mlb_games.' },
     },
     required: ['game_id'],
   },
@@ -171,19 +171,142 @@ const get_mlb_game_details: FunctionDeclaration = {
 
 const get_mlb_standings: FunctionDeclaration = {
   name: 'get_mlb_standings',
-  description: 'Get current MLB standings by division (AL/NL East, Central, West) with W-L, win percentage, and games behind.',
+  description: 'Get current MLB standings by division (AL/NL East, Central, West) with W-L, win percentage, games behind, run differential, streak, last 10 record, and wild card GB.',
   parametersJsonSchema: { type: 'object', properties: {} },
 };
 
 const get_mlb_team_details: FunctionDeclaration = {
   name: 'get_mlb_team_details',
-  description: 'Get MLB team info including roster with player positions, jersey numbers, and season stats.',
+  description: 'Get MLB team recent game history. For active roster, use get_mlb_roster instead.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
       team_id: { type: 'string', description: 'ESPN MLB team ID' },
     },
     required: ['team_id'],
+  },
+};
+
+const get_mlb_player_stats: FunctionDeclaration = {
+  name: 'get_mlb_player_stats',
+  description: 'Get MLB player season stats. Searches by name and returns batting stats (AVG, HR, RBI, OBP, SLG, OPS, H, R, BB, K, SB) or pitching stats (W, L, ERA, WHIP, IP, K, BB, SV). Automatically finds the player by name.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name to search (e.g. "Aaron Judge", "Ohtani")' },
+      group: { type: 'string', description: '"hitting" or "pitching". Defaults to "hitting".' },
+    },
+    required: ['player_name'],
+  },
+};
+
+const get_mlb_live_play: FunctionDeclaration = {
+  name: 'get_mlb_live_play',
+  description: 'Get live pitch-by-pitch data for an MLB game in progress. Returns current batter/pitcher matchup, pitch sequence (type, speed, call), count, recent plays, and live score.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      game_id: { type: 'string', description: 'MLB game ID (gamePk). Get this from get_mlb_games.' },
+    },
+    required: ['game_id'],
+  },
+};
+
+const get_mlb_leaders: FunctionDeclaration = {
+  name: 'get_mlb_leaders',
+  description: 'Get MLB stat leaders. Available categories: homeRuns, battingAverage, earnedRunAverage, wins, strikeouts, saves, stolenBases, rbi, onBasePercentage, sluggingPercentage, ops, whip, hits, runs, doubles, triples, walks.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      categories: {
+        type: 'string',
+        description: 'Comma-separated stat categories (e.g. "homeRuns,battingAverage,earnedRunAverage"). Defaults to "homeRuns,battingAverage,earnedRunAverage".',
+      },
+    },
+  },
+};
+
+const get_mlb_roster: FunctionDeclaration = {
+  name: 'get_mlb_roster',
+  description: 'Get the active 26-man MLB roster for a team. Returns player names, positions, jersey numbers, and status.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team_name: { type: 'string', description: 'Team name, abbreviation, or city (e.g. "Yankees", "NYY", "New York Yankees")' },
+    },
+    required: ['team_name'],
+  },
+};
+
+const get_mlb_matchup: FunctionDeclaration = {
+  name: 'get_mlb_matchup',
+  description: 'Simulate an MLB matchup using Poisson run model. Returns win probabilities, most likely scores, and over/under lines (6.5-9.5). Uses real-time season stats from the MLB API.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      home_team: { type: 'string', description: 'Home team name or abbreviation' },
+      away_team: { type: 'string', description: 'Away team name or abbreviation' },
+    },
+    required: ['home_team', 'away_team'],
+  },
+};
+
+// ============================================================
+// MLB Statcast Tool Declarations (Baseball Savant)
+// ============================================================
+
+const get_mlb_statcast_leaders: FunctionDeclaration = {
+  name: 'get_mlb_statcast_leaders',
+  description: 'Get Statcast batted ball quality leaders — exit velocity, barrel rate, hard hit %, max distance. The gold standard for measuring raw hitting quality beyond traditional stats.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      type: { type: 'string', description: '"batter" or "pitcher". Defaults to "batter".' },
+    },
+  },
+};
+
+const get_mlb_expected_stats: FunctionDeclaration = {
+  name: 'get_mlb_expected_stats',
+  description: 'Get expected stats (xBA, xSLG, xwOBA) for an MLB player. Compares actual vs expected performance to identify luck, regression candidates, and sustainable production. Also returns xERA for pitchers.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name (e.g. "Aaron Judge", "Ohtani")' },
+      type: { type: 'string', description: '"batter" or "pitcher". Defaults to "batter".' },
+    },
+    required: ['player_name'],
+  },
+};
+
+const get_mlb_percentiles: FunctionDeclaration = {
+  name: 'get_mlb_percentiles',
+  description: 'Get Statcast percentile rankings for an MLB player across 15+ metrics: xwOBA, exit velocity, barrel rate, sprint speed, chase rate, whiff rate, bat speed, OAA, and more. Shows where a player ranks league-wide (0-100 percentile).',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name (e.g. "Aaron Judge")' },
+      type: { type: 'string', description: '"batter" or "pitcher". Defaults to "batter".' },
+    },
+    required: ['player_name'],
+  },
+};
+
+const get_mlb_sprint_speed: FunctionDeclaration = {
+  name: 'get_mlb_sprint_speed',
+  description: 'Get MLB sprint speed leaders. Returns top 30 fastest players with sprint speed (ft/s), competitive runs, bolts (30+ ft/s runs), and home-to-first times.',
+  parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const get_mlb_pitch_arsenal: FunctionDeclaration = {
+  name: 'get_mlb_pitch_arsenal',
+  description: 'Get a pitcher\'s full pitch arsenal breakdown — pitch types, average velocity, spin rate, and usage percentage for each pitch. Shows the complete pitching toolkit.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      pitcher_name: { type: 'string', description: 'Pitcher name (e.g. "Gerrit Cole", "Skenes")' },
+    },
+    required: ['pitcher_name'],
   },
 };
 
@@ -292,6 +415,30 @@ const get_soccer_match_details: FunctionDeclaration = {
   },
 };
 
+const get_soccer_match_intelligence: FunctionDeclaration = {
+  name: 'get_soccer_match_intelligence',
+  description: 'Analyze a soccer match beyond the scoreline. Returns control share, possession and shot drivers, passing distribution, chance-creation profile, formations, and key event talking points. Use for questions like "who controlled the match?" or "how did they move the ball?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      fixture_id: { type: 'number', description: 'API-Football fixture ID' },
+    },
+    required: ['fixture_id'],
+  },
+};
+
+const get_soccer_match_style_profile: FunctionDeclaration = {
+  name: 'get_soccer_match_style_profile',
+  description: 'Break down how each soccer team played in a specific match. Returns circulation, directness, crossing reliance, box access, set-piece pressure, style tags, and clear limitations when spatial tracking is not available. Use for questions like "how did they attack?" or "were they direct or patient?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      fixture_id: { type: 'number', description: 'API-Football fixture ID' },
+    },
+    required: ['fixture_id'],
+  },
+};
+
 const get_soccer_standings: FunctionDeclaration = {
   name: 'get_soccer_standings',
   description: 'Get league table/standings for a soccer league. Returns position, team, points, W/D/L, goals for/against, goal difference, and form.',
@@ -325,6 +472,46 @@ const get_soccer_team_info: FunctionDeclaration = {
       team_id: { type: 'number', description: 'API-Football team ID' },
     },
     required: ['team_id'],
+  },
+};
+
+const get_soccer_team_style_profile: FunctionDeclaration = {
+  name: 'get_soccer_team_style_profile',
+  description: 'Profile a soccer team across recent completed matches. Returns its circulation, directness, crossing reliance, chance creation, style tags, and recent match-by-match style samples. Use for questions like "what is this team\'s identity?" or "are they cross-heavy over time?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team_id: { type: 'number', description: 'API-Football team ID' },
+      sample_size: { type: 'number', description: 'How many recent completed matches to analyze. Defaults to 6, max 12.' },
+    },
+    required: ['team_id'],
+  },
+};
+
+const compare_soccer_team_styles: FunctionDeclaration = {
+  name: 'compare_soccer_team_styles',
+  description: 'Compare two soccer teams stylistically across recent completed matches. Returns circulation, directness, crossing reliance, chance volume/quality, box access, set-piece pressure, and a stylistic clash summary. Use for questions like "how do these teams differ?" or "what kind of matchup is this?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      first_team_id: { type: 'number', description: 'API-Football team ID for the first team' },
+      second_team_id: { type: 'number', description: 'API-Football team ID for the second team' },
+      sample_size: { type: 'number', description: 'How many recent completed matches to analyze per team. Defaults to 6, max 12.' },
+    },
+    required: ['first_team_id', 'second_team_id'],
+  },
+};
+
+const get_soccer_matchup_intelligence: FunctionDeclaration = {
+  name: 'get_soccer_matchup_intelligence',
+  description: 'Preview a soccer fixture using both teams\' recent style profiles plus a Poisson scoring outlook when league history is available. Returns control outlook, tactical clash, likely scoring shape, and matchup-level probabilities. Use for questions like "how does this matchup set up?" or "what kind of game should we expect?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      fixture_id: { type: 'number', description: 'API-Football fixture ID' },
+      sample_size: { type: 'number', description: 'How many recent completed matches to analyze per team. Defaults to 6, max 12.' },
+    },
+    required: ['fixture_id'],
   },
 };
 
@@ -870,12 +1057,14 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   get_nfl_games, get_nfl_game_details, get_nfl_standings, get_nfl_leaders, get_nfl_team_stats,
   // MLB
   get_mlb_games, get_mlb_game_details, get_mlb_standings, get_mlb_team_details,
+  get_mlb_player_stats, get_mlb_live_play, get_mlb_leaders, get_mlb_roster, get_mlb_matchup,
+  get_mlb_statcast_leaders, get_mlb_expected_stats, get_mlb_percentiles, get_mlb_sprint_speed, get_mlb_pitch_arsenal,
   // College Basketball
   get_college_basketball_games, get_college_basketball_game_details, get_college_basketball_standings, get_college_basketball_rankings,
   // College Football
   get_college_football_games, get_college_football_standings, get_college_football_rankings,
   // Soccer
-  get_soccer_fixtures, get_soccer_match_details, get_soccer_standings, get_soccer_top_scorers, get_soccer_team_info,
+  get_soccer_fixtures, get_soccer_match_details, get_soccer_match_intelligence, get_soccer_match_style_profile, get_soccer_standings, get_soccer_top_scorers, get_soccer_team_info, get_soccer_team_style_profile, compare_soccer_team_styles, get_soccer_matchup_intelligence,
   // Odds & Betting
   get_game_odds, get_odds_comparison,
   // Search & Analysis

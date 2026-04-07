@@ -5,7 +5,7 @@ export interface ChatMessage {
   content: string;
 }
 
-export type StreamChunkType = 'text' | 'tool_call' | 'tool_result' | 'done' | 'error' | 'rate_limited';
+export type StreamChunkType = 'text' | 'tool_call' | 'tool_result' | 'done' | 'error' | 'rate_limited' | 'warning';
 
 export interface StreamChunkText {
   type: 'text';
@@ -36,6 +36,11 @@ export interface StreamChunkError {
   message: string;
 }
 
+export interface StreamChunkWarning {
+  type: 'warning';
+  message: string;
+}
+
 export interface StreamChunkRateLimited {
   type: 'rate_limited';
   count: number;
@@ -48,6 +53,7 @@ export type StreamChunk =
   | StreamChunkToolResult
   | StreamChunkDone
   | StreamChunkError
+  | StreamChunkWarning
   | StreamChunkRateLimited;
 
 export interface ChatUsage {
@@ -76,6 +82,17 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_mlb_game_details: 'MLB box score',
   get_mlb_standings: 'MLB standings',
   get_mlb_team_details: 'MLB team info',
+  get_mlb_player_stats: 'MLB player stats',
+  get_mlb_live_play: 'MLB live play-by-play',
+  get_mlb_leaders: 'MLB stat leaders',
+  get_mlb_roster: 'MLB roster',
+  get_mlb_matchup: 'MLB matchup sim',
+  // MLB Statcast
+  get_mlb_statcast_leaders: 'Statcast leaders',
+  get_mlb_expected_stats: 'expected stats (xBA/xSLG)',
+  get_mlb_percentiles: 'Statcast percentiles',
+  get_mlb_sprint_speed: 'sprint speed leaders',
+  get_mlb_pitch_arsenal: 'pitch arsenal breakdown',
   // College Basketball
   get_college_basketball_games: 'college basketball scores',
   get_college_basketball_game_details: 'college basketball box score',
@@ -88,9 +105,14 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   // Soccer
   get_soccer_fixtures: 'soccer fixtures',
   get_soccer_match_details: 'match details',
+  get_soccer_match_intelligence: 'match intelligence',
+  get_soccer_match_style_profile: 'style profile',
   get_soccer_standings: 'league table',
   get_soccer_top_scorers: 'top scorers',
   get_soccer_team_info: 'team info',
+  get_soccer_team_style_profile: 'team style',
+  compare_soccer_team_styles: 'style comparison',
+  get_soccer_matchup_intelligence: 'matchup preview',
   // Odds & Betting
   get_game_odds: 'game odds',
   get_odds_comparison: 'odds comparison',

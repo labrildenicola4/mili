@@ -184,6 +184,64 @@ export async function getMLBAdvancedStats(
 }
 
 /**
+ * Poisson simulation from pre-computed stats (MLB Stats API sourced).
+ * No Supabase dependency — accepts run production numbers directly.
+ */
+export function simulateMLBGameFromStats(
+  homeTeam: string,
+  awayTeam: string,
+  homeRPG: number,
+  homeRAPG: number,
+  awayRPG: number,
+  awayRAPG: number,
+): MLBPoissonMatchResult {
+  const leagueAvgRuns = (homeRPG + awayRPG + homeRAPG + awayRAPG) / 4;
+
+  const homeLambda = Math.max(1, homeRPG * (awayRAPG / Math.max(leagueAvgRuns, 1)));
+  const awayLambda = Math.max(1, awayRPG * (homeRAPG / Math.max(leagueAvgRuns, 1)));
+
+  const { grid, homeWin, awayWin } = poissonMatchGrid(homeLambda, awayLambda, 15);
+
+  const scores: { home: number; away: number; prob: number }[] = [];
+  for (let i = 0; i <= 15; i++) {
+    for (let j = 0; j <= 15; j++) {
+      if (grid[i] && grid[i][j] > 0.005) {
+        scores.push({ home: i, away: j, prob: Math.round(grid[i][j] * 1000) / 10 });
+      }
+    }
+  }
+  scores.sort((a, b) => b.prob - a.prob);
+
+  const lines = [6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5];
+  const overUnder = lines.map(line => {
+    const result = poissonOverUnder(homeLambda, awayLambda, line, 20);
+    return {
+      line,
+      over: Math.round(result.over * 1000) / 10,
+      under: Math.round(result.under * 1000) / 10,
+    };
+  });
+
+  let oneRunProb = 0;
+  for (let i = 0; i <= 15; i++) {
+    if (grid[i] && i + 1 <= 15 && grid[i + 1]) oneRunProb += (grid[i][i + 1] || 0);
+    if (i > 0 && grid[i] && grid[i - 1]) oneRunProb += (grid[i][i - 1] || 0);
+  }
+
+  return {
+    homeTeam,
+    awayTeam,
+    homeLambda: Math.round(homeLambda * 100) / 100,
+    awayLambda: Math.round(awayLambda * 100) / 100,
+    homeWinProb: Math.round(homeWin * 1000) / 10,
+    awayWinProb: Math.round(awayWin * 1000) / 10,
+    topScores: scores.slice(0, 10),
+    overUnder,
+    oneRunGameProb: Math.round(oneRunProb * 1000) / 10,
+  };
+}
+
+/**
  * Poisson simulation for an MLB game
  */
 export async function simulateMLBGame(

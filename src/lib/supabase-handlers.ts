@@ -24,6 +24,16 @@ import {
   getMarchMadnessPredictions, getMarchMadnessRecap, getMarchMadnessStats,
 } from './march-madness';
 import { buildTournamentProfiles, getTeamTournamentProfile, simulateBracket } from './tournament-profile';
+import {
+  fetchMLBSchedule, fetchMLBBoxscore, fetchMLBLiveFeed, fetchMLBStandings,
+  fetchMLBPlayerWithStats, fetchMLBLeaders, fetchMLBRoster,
+  findMLBTeam,
+} from './mlb-stats-api';
+import { simulateMLBGameFromStats } from './metrics/mlb';
+import {
+  fetchStatcastLeaders, fetchPlayerExpectedStats, fetchPlayerPercentiles,
+  fetchSprintSpeed, fetchPitchArsenal,
+} from './statcast';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
@@ -544,10 +554,19 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       return data;
     },
 
-    // ==================== MLB ====================
-    get_mlb_games: (args: { date?: string }) => getGames('baseball', args.date),
-    get_mlb_game_details: (args: { game_id: string }) => getGameDetails('baseball', args.game_id),
-    get_mlb_standings: () => getStandings('MLB'),
+    // ==================== MLB (API-first, Supabase fallback) ====================
+    get_mlb_games: async (args: { date?: string }) => {
+      try { return await fetchMLBSchedule(args.date); }
+      catch (e) { console.warn('MLB API fallback (games):', e); return getGames('baseball', args.date); }
+    },
+    get_mlb_game_details: async (args: { game_id: string }) => {
+      try { return await fetchMLBBoxscore(parseInt(args.game_id, 10)); }
+      catch (e) { console.warn('MLB API fallback (boxscore):', e); return getGameDetails('baseball', args.game_id); }
+    },
+    get_mlb_standings: async () => {
+      try { return await fetchMLBStandings(); }
+      catch (e) { console.warn('MLB API fallback (standings):', e); return getStandings('MLB'); }
+    },
     get_mlb_team_details: async (args: { team_id: string }) => {
       const { data } = await supabase
         .from('espn_games_cache')
@@ -558,6 +577,83 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .order('game_date', { ascending: false })
         .limit(15);
       return data;
+    },
+    get_mlb_player_stats: async (args: { player_name: string; group?: string }) => {
+      const group = (args.group === 'pitching' ? 'pitching' : 'hitting') as 'hitting' | 'pitching';
+      return fetchMLBPlayerWithStats(args.player_name, group);
+    },
+    get_mlb_live_play: async (args: { game_id: string }) => {
+      return fetchMLBLiveFeed(parseInt(args.game_id, 10));
+    },
+    get_mlb_leaders: async (args: { categories?: string }) => {
+      const cats = args.categories
+        ? args.categories.split(',').map(c => c.trim())
+        : ['homeRuns', 'battingAverage', 'earnedRunAverage'];
+      return fetchMLBLeaders(cats);
+    },
+    get_mlb_roster: async (args: { team_name: string }) => {
+      const team = findMLBTeam(args.team_name);
+      if (!team) return { error: `Team "${args.team_name}" not found. Try full name (e.g. "Yankees") or abbreviation (e.g. "NYY").` };
+      return fetchMLBRoster(team.id);
+    },
+    get_mlb_matchup: async (args: { home_team: string; away_team: string }) => {
+      const home = findMLBTeam(args.home_team);
+      const away = findMLBTeam(args.away_team);
+      if (!home) return { error: `Home team "${args.home_team}" not found.` };
+      if (!away) return { error: `Away team "${args.away_team}" not found.` };
+
+      // Try API-sourced simulation first
+      try {
+        const standings = await fetchMLBStandings();
+        if (standings.divisions) {
+          // Extract RPG and RAPG from standings for both teams
+          let homeRPG = 0, homeRAPG = 0, awayRPG = 0, awayRAPG = 0;
+          let homeGP = 0, awayGP = 0;
+          for (const div of standings.divisions) {
+            for (const t of div.teams || []) {
+              if (t.name === home.name) {
+                homeGP = (t.wins || 0) + (t.losses || 0);
+                homeRPG = homeGP > 0 ? (t.runsScored || 0) / homeGP : 4.5;
+                homeRAPG = homeGP > 0 ? (t.runsAllowed || 0) / homeGP : 4.5;
+              }
+              if (t.name === away.name) {
+                awayGP = (t.wins || 0) + (t.losses || 0);
+                awayRPG = awayGP > 0 ? (t.runsScored || 0) / awayGP : 4.5;
+                awayRAPG = awayGP > 0 ? (t.runsAllowed || 0) / awayGP : 4.5;
+              }
+            }
+          }
+          if (homeGP > 0 && awayGP > 0) {
+            return simulateMLBGameFromStats(home.name, away.name, homeRPG, homeRAPG, awayRPG, awayRAPG);
+          }
+        }
+      } catch (e) {
+        console.warn('MLB matchup API fallback:', e);
+      }
+
+      // Fallback to Supabase-based simulation
+      const { simulateMLBGame } = await import('./metrics/mlb');
+      return simulateMLBGame(supabase, home.name, away.name);
+    },
+
+    // ==================== MLB Statcast (Baseball Savant) ====================
+    get_mlb_statcast_leaders: async (args: { type?: string }) => {
+      const type = (args.type === 'pitcher' ? 'pitcher' : 'batter') as 'batter' | 'pitcher';
+      return fetchStatcastLeaders(type);
+    },
+    get_mlb_expected_stats: async (args: { player_name: string; type?: string }) => {
+      const type = (args.type === 'pitcher' ? 'pitcher' : 'batter') as 'batter' | 'pitcher';
+      return fetchPlayerExpectedStats(args.player_name, type);
+    },
+    get_mlb_percentiles: async (args: { player_name: string; type?: string }) => {
+      const type = (args.type === 'pitcher' ? 'pitcher' : 'batter') as 'batter' | 'pitcher';
+      return fetchPlayerPercentiles(args.player_name, type);
+    },
+    get_mlb_sprint_speed: async () => {
+      return fetchSprintSpeed();
+    },
+    get_mlb_pitch_arsenal: async (args: { pitcher_name: string }) => {
+      return fetchPitchArsenal(args.pitcher_name);
     },
 
     // ==================== College Basketball ====================
@@ -595,6 +691,28 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (error) return { error: error.message };
       return data;
     },
+    get_soccer_match_intelligence: async (args: { fixture_id: number }) => {
+      const { data, error } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .eq('id', args.fixture_id)
+        .single();
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerMatch } = await import('./soccer-intelligence');
+      return analyzeSoccerMatch(data);
+    },
+    get_soccer_match_style_profile: async (args: { fixture_id: number }) => {
+      const { data, error } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .eq('id', args.fixture_id)
+        .single();
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerStyleProfile } = await import('./soccer-intelligence');
+      return analyzeSoccerStyleProfile(data);
+    },
     get_soccer_standings: async (args: { league_id: number }) => {
       const { data, error } = await supabase
         .from('standings_cache')
@@ -624,6 +742,75 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .order('fixture_date', { ascending: false })
         .limit(10);
       return data;
+    },
+    get_soccer_team_style_profile: async (args: { team_id: number; sample_size?: number }) => {
+      const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
+      const { data, error } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .order('fixture_date', { ascending: false })
+        .limit(requestedSample * 4);
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerTeamStyle } = await import('./soccer-intelligence');
+      return analyzeSoccerTeamStyle(data || [], args.team_id, requestedSample);
+    },
+    compare_soccer_team_styles: async (args: { first_team_id: number; second_team_id: number; sample_size?: number }) => {
+      const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
+      const { data, error } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${args.first_team_id},away_team_id.eq.${args.first_team_id},home_team_id.eq.${args.second_team_id},away_team_id.eq.${args.second_team_id}`)
+        .order('fixture_date', { ascending: false })
+        .limit(requestedSample * 8);
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerTeamStyle, compareSoccerTeamStyles } = await import('./soccer-intelligence');
+      const first = analyzeSoccerTeamStyle(data || [], args.first_team_id, requestedSample);
+      if ('error' in first) return first;
+      const second = analyzeSoccerTeamStyle(data || [], args.second_team_id, requestedSample);
+      if ('error' in second) return second;
+      return compareSoccerTeamStyles(first, second);
+    },
+    get_soccer_matchup_intelligence: async (args: { fixture_id: number; sample_size?: number }) => {
+      const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
+      const { data: fixture, error: fixtureError } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .eq('id', args.fixture_id)
+        .single();
+      if (fixtureError) return { error: fixtureError.message };
+
+      const homeTeamId = fixture?.home_team_id;
+      const awayTeamId = fixture?.away_team_id;
+      if (!homeTeamId || !awayTeamId) {
+        return { error: 'Fixture is missing home/away team IDs.' };
+      }
+
+      const { data: teamFixtures, error: teamFixturesError } = await supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${homeTeamId},away_team_id.eq.${homeTeamId},home_team_id.eq.${awayTeamId},away_team_id.eq.${awayTeamId}`)
+        .order('fixture_date', { ascending: false })
+        .limit(requestedSample * 8);
+      if (teamFixturesError) return { error: teamFixturesError.message };
+
+      const { analyzeSoccerTeamStyle, analyzeSoccerMatchup } = await import('./soccer-intelligence');
+      const home = analyzeSoccerTeamStyle(teamFixtures || [], homeTeamId, requestedSample);
+      if ('error' in home) return home;
+      const away = analyzeSoccerTeamStyle(teamFixtures || [], awayTeamId, requestedSample);
+      if ('error' in away) return away;
+
+      let simulation = null;
+      const leagueCode = fixture?.league_code || (fixture?.league_id != null ? String(fixture.league_id) : null);
+      if (leagueCode && fixture?.home_team_name && fixture?.away_team_name) {
+        const { simulateSoccerMatch } = await import('./metrics/soccer');
+        const simResult = await simulateSoccerMatch(supabase, fixture.home_team_name, fixture.away_team_name, String(leagueCode));
+        if (!('error' in simResult)) simulation = simResult;
+      }
+
+      return analyzeSoccerMatchup(fixture, home, away, simulation);
     },
 
     // ==================== Odds (Polymarket live, budget-protected + cached) ====================
