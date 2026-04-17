@@ -60,9 +60,37 @@ export interface MLBPoissonMatchResult {
   awayLambda: number;
   homeWinProb: number;
   awayWinProb: number;
+  extraInningsProb: number;
   topScores: { home: number; away: number; prob: number }[];
   overUnder: { line: number; over: number; under: number }[];
   oneRunGameProb: number;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function resolveBaseballOutcomeProbabilities(
+  homeWin: number,
+  draw: number,
+  awayWin: number,
+  homeLambda: number,
+  awayLambda: number,
+): { homeWinProb: number; awayWinProb: number; extraInningsProb: number } {
+  const coveredMass = homeWin + draw + awayWin;
+  const truncatedTail = Math.max(0, 1 - coveredMass);
+  const extraInningsMass = draw + truncatedTail;
+  const totalLambda = homeLambda + awayLambda;
+  const homeExtraShare = totalLambda > 0 ? homeLambda / totalLambda : 0.5;
+  const homeProb = homeWin + extraInningsMass * homeExtraShare;
+  const awayProb = awayWin + extraInningsMass * (1 - homeExtraShare);
+  const roundedHome = round1(homeProb * 100);
+
+  return {
+    homeWinProb: roundedHome,
+    awayWinProb: round1(100 - roundedHome),
+    extraInningsProb: round1(extraInningsMass * 100),
+  };
 }
 
 export async function getMLBAdvancedStats(
@@ -200,7 +228,14 @@ export function simulateMLBGameFromStats(
   const homeLambda = Math.max(1, homeRPG * (awayRAPG / Math.max(leagueAvgRuns, 1)));
   const awayLambda = Math.max(1, awayRPG * (homeRAPG / Math.max(leagueAvgRuns, 1)));
 
-  const { grid, homeWin, awayWin } = poissonMatchGrid(homeLambda, awayLambda, 15);
+  const { grid, homeWin, draw, awayWin } = poissonMatchGrid(homeLambda, awayLambda, 15);
+  const normalizedOutcome = resolveBaseballOutcomeProbabilities(
+    homeWin,
+    draw,
+    awayWin,
+    homeLambda,
+    awayLambda,
+  );
 
   const scores: { home: number; away: number; prob: number }[] = [];
   for (let i = 0; i <= 15; i++) {
@@ -233,8 +268,9 @@ export function simulateMLBGameFromStats(
     awayTeam,
     homeLambda: Math.round(homeLambda * 100) / 100,
     awayLambda: Math.round(awayLambda * 100) / 100,
-    homeWinProb: Math.round(homeWin * 1000) / 10,
-    awayWinProb: Math.round(awayWin * 1000) / 10,
+    homeWinProb: normalizedOutcome.homeWinProb,
+    awayWinProb: normalizedOutcome.awayWinProb,
+    extraInningsProb: normalizedOutcome.extraInningsProb,
     topScores: scores.slice(0, 10),
     overUnder,
     oneRunGameProb: Math.round(oneRunProb * 1000) / 10,
@@ -268,7 +304,14 @@ export async function simulateMLBGame(
   const awayLambda = Math.max(1,
     awayStats.awaySplits.rpg * (homeStats.runsAllowedPerGame / Math.max(leagueAvgRuns, 1)));
 
-  const { grid, homeWin, awayWin } = poissonMatchGrid(homeLambda, awayLambda, 15);
+  const { grid, homeWin, draw, awayWin } = poissonMatchGrid(homeLambda, awayLambda, 15);
+  const normalizedOutcome = resolveBaseballOutcomeProbabilities(
+    homeWin,
+    draw,
+    awayWin,
+    homeLambda,
+    awayLambda,
+  );
 
   // Top scores
   const scores: { home: number; away: number; prob: number }[] = [];
@@ -304,8 +347,9 @@ export async function simulateMLBGame(
     awayTeam,
     homeLambda: Math.round(homeLambda * 100) / 100,
     awayLambda: Math.round(awayLambda * 100) / 100,
-    homeWinProb: Math.round(homeWin * 1000) / 10,
-    awayWinProb: Math.round(awayWin * 1000) / 10,
+    homeWinProb: normalizedOutcome.homeWinProb,
+    awayWinProb: normalizedOutcome.awayWinProb,
+    extraInningsProb: normalizedOutcome.extraInningsProb,
     topScores: scores.slice(0, 10),
     overUnder,
     oneRunGameProb: Math.round(oneRunProb * 1000) / 10,

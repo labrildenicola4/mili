@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { Sparkles, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useChat } from '../hooks/use-chat';
 import { useSubscription } from '../hooks/use-subscription';
 import { MiliMessage, ToolCallIndicator } from './MiliMessage';
 import { MiliInput } from './MiliInput';
 import { MiliUsageBadge } from './MiliUsageBadge';
+import { MiliLogo } from './MiliLogo';
 import type { MiliTheme } from '../types';
 
 interface MiliChatProps {
@@ -79,9 +80,9 @@ export function MiliChat({
             borderBottom: `1px solid ${theme.border}`,
           }),
         }}
-      >
+        >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Sparkles size={18} style={{ color: theme.gold }} />
+          <MiliLogo size={28} />
           <span
             style={{
               fontSize: '17px',
@@ -129,7 +130,9 @@ export function MiliChat({
       >
         {messages.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: '48px' }}>
-            <Sparkles size={48} style={{ color: theme.gold, opacity: 0.6, marginBottom: '16px' }} />
+            <div style={{ marginBottom: '16px' }}>
+              <MiliLogo size={116} variant="hero" />
+            </div>
             <p style={{
               fontSize: '18px',
               fontFamily: "'Playfair Display', serif",

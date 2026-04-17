@@ -3,9 +3,100 @@
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  sources?: GroundingSource[];
+  visualizations?: ChatVisualization[];
 }
 
-export type StreamChunkType = 'text' | 'tool_call' | 'tool_result' | 'done' | 'error' | 'rate_limited' | 'warning';
+export interface GroundingSource {
+  title: string;
+  uri: string;
+  domain: string;
+}
+
+export type VisualizationValueFormat =
+  | 'number'
+  | 'integer'
+  | 'decimal_1'
+  | 'decimal_2'
+  | 'decimal_3'
+  | 'percent'
+  | 'percent_0';
+
+export interface ChatVisualizationBar {
+  id: string;
+  kind: 'bar';
+  title: string;
+  subtitle?: string;
+  categories: string[];
+  series: Array<{
+    name: string;
+    color: string;
+    values: Array<number | null>;
+  }>;
+  valueFormat?: VisualizationValueFormat;
+}
+
+export interface ChatVisualizationPie {
+  id: string;
+  kind: 'pie';
+  title: string;
+  subtitle?: string;
+  slices: Array<{
+    label: string;
+    value: number;
+    color: string;
+  }>;
+  valueFormat?: VisualizationValueFormat;
+}
+
+export interface ChatVisualizationEntityHeader {
+  name: string;
+  subtitle?: string;
+  meta?: string[];
+  badgeText?: string;
+  imageUrl?: string;
+}
+
+export interface ChatVisualizationRadialProfile {
+  id: string;
+  kind: 'radial_profile';
+  title: string;
+  subtitle?: string;
+  entity?: ChatVisualizationEntityHeader;
+  metrics: Array<{
+    label: string;
+    value: number | null;
+    color: string;
+  }>;
+  maxValue?: number;
+  valueFormat?: VisualizationValueFormat;
+  footer?: string;
+}
+
+export interface ChatVisualizationRadarCompare {
+  id: string;
+  kind: 'radar_compare';
+  title: string;
+  subtitle?: string;
+  axes: string[];
+  series: Array<{
+    name: string;
+    color: string;
+    values: Array<number | null>;
+    fillOpacity?: number;
+  }>;
+  maxValue?: number;
+  valueFormat?: VisualizationValueFormat;
+  footer?: string;
+}
+
+export type ChatVisualization =
+  | ChatVisualizationBar
+  | ChatVisualizationPie
+  | ChatVisualizationRadialProfile
+  | ChatVisualizationRadarCompare;
+
+export type StreamChunkType = 'text' | 'tool_call' | 'tool_result' | 'done' | 'error' | 'rate_limited' | 'warning' | 'sources' | 'visualization';
 
 export interface StreamChunkText {
   type: 'text';
@@ -41,6 +132,16 @@ export interface StreamChunkWarning {
   message: string;
 }
 
+export interface StreamChunkSources {
+  type: 'sources';
+  sources: GroundingSource[];
+}
+
+export interface StreamChunkVisualization {
+  type: 'visualization';
+  visualizations: ChatVisualization[];
+}
+
 export interface StreamChunkRateLimited {
   type: 'rate_limited';
   count: number;
@@ -54,6 +155,8 @@ export type StreamChunk =
   | StreamChunkDone
   | StreamChunkError
   | StreamChunkWarning
+  | StreamChunkSources
+  | StreamChunkVisualization
   | StreamChunkRateLimited;
 
 export interface ChatUsage {
@@ -70,7 +173,10 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_nba_standings: 'NBA standings',
   get_nba_leaders: 'NBA stat leaders',
   get_nba_team_details: 'NBA team info',
+  get_nba_player_stats: 'NBA player stats',
+  get_nba_player_shot_profile: 'NBA shot profile',
   get_nba_team_rankings: 'NBA rankings',
+  compare_nba_players: 'player comparison',
   // NFL
   get_nfl_games: 'NFL scores',
   get_nfl_game_details: 'NFL game details',
@@ -90,9 +196,12 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   // MLB Statcast
   get_mlb_statcast_leaders: 'Statcast leaders',
   get_mlb_expected_stats: 'expected stats (xBA/xSLG)',
+  get_mlb_hitter_contact_profile: 'hitter profile',
   get_mlb_percentiles: 'Statcast percentiles',
   get_mlb_sprint_speed: 'sprint speed leaders',
   get_mlb_pitch_arsenal: 'pitch arsenal breakdown',
+  get_mlb_pitcher_profile: 'pitcher profile',
+  compare_mlb_players: 'player comparison',
   // College Basketball
   get_college_basketball_games: 'college basketball scores',
   get_college_basketball_game_details: 'college basketball box score',
@@ -113,6 +222,15 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_soccer_team_style_profile: 'team style',
   compare_soccer_team_styles: 'style comparison',
   get_soccer_matchup_intelligence: 'matchup preview',
+  get_soccer_progressive_passing_profile: 'progressive passing',
+  get_soccer_team_spatial_profile: 'team spatial profile',
+  // Soccer xG (Understat)
+  get_soccer_xg_table: 'xG league table',
+  get_soccer_player_xg: 'player xG analysis',
+  compare_soccer_players: 'player comparison',
+  get_soccer_xg_leaders: 'xG/xA leaders',
+  get_soccer_match_xg: 'match xG breakdown',
+  get_soccer_team_process_profile: 'team process profile',
   // Odds & Betting
   get_game_odds: 'game odds',
   get_odds_comparison: 'odds comparison',
@@ -139,20 +257,10 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_daily_digest: 'compiling daily digest',
   // Comparison & Simulation
   compare_teams: 'comparing teams',
+  get_team_dashboard: 'building team dashboard',
   simulate_season: 'simulating season',
   // Convince Me
   convince_me: 'building the case',
-  // March Madness
-  get_march_madness_bracket: 'loading bracket',
-  get_march_madness_upsets: 'tracking upsets',
-  get_march_madness_cinderellas: 'finding Cinderellas',
-  get_march_madness_predictions: 'predicting tournament games',
-  get_march_madness_recap: 'recapping the day',
-  get_march_madness_stats: 'tournament overview',
-  // Tournament Analytics
-  get_tournament_profiles: 'profiling tournament teams',
-  get_team_tournament_profile: 'building team profile',
-  simulate_bracket: 'simulating the bracket',
   // Advanced Analytics (Moneyball Engine)
   get_advanced_stats: 'computing advanced stats',
   get_market_odds: 'scanning sportsbook odds',

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import type { ChatMessage, MiliTheme } from '../types';
+import { VisualizationGallery } from './MiliVisualization';
 
 interface MiliMessageProps {
   message: ChatMessage;
@@ -45,6 +46,47 @@ function renderInline(text: string): React.ReactNode {
   });
 }
 
+function renderSources(message: ChatMessage, theme: MiliTheme, darkMode: boolean): React.ReactNode {
+  if (message.role !== 'assistant' || !message.sources?.length) return null;
+
+  return (
+    <div style={{ marginTop: '10px', borderTop: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : theme.border}`, paddingTop: '8px' }}>
+      <p
+        style={{
+          margin: '0 0 6px',
+          fontSize: '11px',
+          fontFamily: "'JetBrains Mono', monospace",
+          letterSpacing: '0.04em',
+          textTransform: 'uppercase',
+          color: darkMode ? theme.gold : theme.textSecondary,
+        }}
+      >
+        Sources
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        {message.sources.map((source) => (
+          <a
+            key={source.uri}
+            href={source.uri}
+            target="_blank"
+            rel="noreferrer"
+            style={{
+              fontSize: '12px',
+              lineHeight: 1.4,
+              color: darkMode ? theme.textSecondary : theme.text,
+              textDecoration: 'none',
+            }}
+          >
+            <strong style={{ color: darkMode ? theme.text : theme.gold }}>{source.title}</strong>
+            {' '}
+            <span style={{ opacity: 0.75 }}>({source.domain})</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function MiliMessage({ message, theme, darkMode, isStreaming }: MiliMessageProps) {
   const isUser = message.role === 'user';
   return (
@@ -85,19 +127,24 @@ export function MiliMessage({ message, theme, darkMode, isStreaming }: MiliMessa
             )
           )
         )}
+        {!isUser && message.visualizations?.length ? (
+          <VisualizationGallery visualizations={message.visualizations} theme={theme} darkMode={darkMode} />
+        ) : null}
+        {renderSources(message, theme, darkMode)}
       </div>
     </div>
   );
 }
 
 interface ToolCallIndicatorProps {
-  tools: Array<{ name: string; displayName: string }>;
+  tools: Array<{ name: string; displayName: string; done: boolean }>;
   theme: MiliTheme;
   darkMode: boolean;
 }
 
 export function ToolCallIndicator({ tools, theme, darkMode }: ToolCallIndicatorProps) {
-  if (tools.length === 0) return null;
+  const pendingTools = tools.filter(tool => !tool.done);
+  if (pendingTools.length === 0) return null;
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '8px' }}>
       <div
@@ -120,7 +167,7 @@ export function ToolCallIndicator({ tools, theme, darkMode }: ToolCallIndicatorP
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ animation: 'spin 1s linear infinite' }}>
           <path d="M21 12a9 9 0 11-6.219-8.56" />
         </svg>
-        Fetching {tools.map(t => t.displayName).join(', ')}...
+        Fetching {pendingTools.map(t => t.displayName).join(', ')}...
       </div>
     </div>
   );

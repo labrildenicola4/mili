@@ -151,8 +151,10 @@ export async function fetchPlayerExpectedStats(playerName: string, type: 'batter
   };
 }
 
-function getLuckAnalysis(baDiff: number, wobaDiff: number): string {
-  const avg = (baDiff + wobaDiff) / 2;
+function getLuckAnalysis(baDiff: number | null, wobaDiff: number | null): string {
+  const values = [baDiff, wobaDiff].filter((value): value is number => typeof value === 'number');
+  if (values.length === 0) return 'Insufficient expected-stat data to judge regression risk.';
+  const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
   if (avg > 0.020) return 'Significantly underperforming expected stats — likely to improve (positive regression candidate)';
   if (avg > 0.010) return 'Slightly underperforming expected stats — some room for positive regression';
   if (avg < -0.020) return 'Significantly overperforming expected stats — likely to regress (negative regression candidate)';
@@ -201,6 +203,7 @@ export async function fetchPercentileRankings(type: 'batter' | 'pitcher' = 'batt
   return rows.slice(0, 30).map(r => ({
     name: r.player_name,
     playerId: r.player_id,
+    xERA: num(r.xera),
     xwOBA: num(r.xwoba),
     xBA: num(r.xba),
     xSLG: num(r.xslg),
@@ -236,6 +239,7 @@ export async function fetchPlayerPercentiles(playerName: string, type: 'batter' 
     season,
     type,
     percentiles: {
+      xERA: num(match.xera),
       xwOBA: num(match.xwoba),
       xBA: num(match.xba),
       xSLG: num(match.xslg),
@@ -252,6 +256,32 @@ export async function fetchPlayerPercentiles(playerName: string, type: 'batter' 
       batSpeed: num(match.bat_speed),
       squaredUpRate: num(match.squared_up_rate),
     },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function fetchPlayerSprintSpeed(playerName: string, year?: number): Promise<any> {
+  const season = year || new Date().getFullYear();
+  const url = `${SAVANT}/sprint_speed?min_opp=1&year=${season}&csv=true`;
+  const rows = await savantFetch(url, `sprint-all:${season}`, TTL.PLAYER);
+
+  const q = normalizeName(playerName);
+  const match = rows.find(r => normalizeName(`${r.first_name} ${r.last_name}`) === q)
+    || rows.find(r => normalizeName(`${r.first_name} ${r.last_name}`).includes(q))
+    || rows.find(r => normalizeName(r.last_name || '') === q);
+
+  if (!match) return { error: `No sprint-speed data found for "${playerName}".` };
+
+  return {
+    name: `${match.first_name} ${match.last_name}`.trim(),
+    playerId: match.player_id,
+    team: match.team || null,
+    position: match.position || null,
+    season,
+    sprintSpeed: num(match.sprint_speed),
+    competitiveRuns: num(match.competitive_runs),
+    bolts: num(match.bolts),
+    hpTo1b: num(match.hp_to_1b),
   };
 }
 
@@ -325,8 +355,8 @@ export async function fetchPitchArsenal(pitcherName: string, year?: number): Pro
 
   const arsenal = pitchTypes
     .filter(pt => {
-      const usage = usageMatch ? num(usageMatch[`${pt}_avg_speed`] || usageMatch[`n_${pt}_formatted`]) : 0;
-      const speed = speedMatch ? num(speedMatch[`${pt}_avg_speed`]) : 0;
+      const usage = usageMatch ? (num(usageMatch[`n_${pt}_formatted`]) ?? 0) : 0;
+      const speed = speedMatch ? (num(speedMatch[`${pt}_avg_speed`]) ?? 0) : 0;
       return usage > 0 || speed > 0;
     })
     .map(pt => ({
@@ -335,7 +365,7 @@ export async function fetchPitchArsenal(pitcherName: string, year?: number): Pro
       avgSpin: spinMatch ? num(spinMatch[`${pt}_avg_spin`]) : null,
       usagePct: usageMatch ? num(usageMatch[`n_${pt}_formatted`]) : null,
     }))
-    .filter(p => p.avgSpeed || p.avgSpin || p.usagePct);
+    .filter(p => p.avgSpeed != null || p.avgSpin != null || p.usagePct != null);
 
   const ref = speedMatch || spinMatch || usageMatch;
   return {
@@ -350,8 +380,12 @@ export async function fetchPitchArsenal(pitcherName: string, year?: number): Pro
 // Helpers
 // ============================================================
 
-function num(val: string | undefined | null): number {
-  if (!val || val === '') return 0;
+function num(val: string | undefined | null): number | null {
+  if (!val || val === '') return null;
   const n = parseFloat(val);
-  return isNaN(n) ? 0 : Math.round(n * 1000) / 1000;
+  return isNaN(n) ? null : Math.round(n * 1000) / 1000;
+}
+
+function normalizeName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }

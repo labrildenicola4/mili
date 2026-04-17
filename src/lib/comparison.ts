@@ -4,7 +4,8 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
-import { getEloRatings, getSituationalSplits, detectTrends } from './analytics';
+import type { ChatVisualization } from '../types';
+import { getEloRatings, detectTrends } from './analytics';
 
 const SPORT_TYPE_MAP: Record<string, string> = {
   nba: 'basketball_nba',
@@ -17,16 +18,28 @@ const SPORT_TYPE_MAP: Record<string, string> = {
 
 interface TeamProfile {
   name: string;
+  abbrev: string | null;
+  logo: string | null;
   record: string;
   elo: number;
   eloRank: number;
   recentForm: number;
   avgPointsFor: number;
   avgPointsAgainst: number;
+  netMargin: number;
   homeRecord: string;
   awayRecord: string;
+  homeWinPct: number | null;
   strengthLabel: string;
   trends: string[];
+  profilePercentiles?: {
+    rating: number | null;
+    offense: number | null;
+    defense: number | null;
+    margin: number | null;
+    homeEdge: number | null;
+    form: number | null;
+  };
 }
 
 interface ComparisonResult {
@@ -35,51 +48,189 @@ interface ComparisonResult {
   advantages: { category: string; winner: string; detail: string }[];
   headToHead: { matchups: number; team1Wins: number; team2Wins: number } | null;
   verdict: string;
+  visualizations: ChatVisualization[];
+}
+
+interface LeagueTeamSnapshot {
+  name: string;
+  abbrev: string | null;
+  logo: string | null;
+  games: number;
+  pointsFor: number;
+  pointsAgainst: number;
+  homeWins: number;
+  homeLosses: number;
+  awayWins: number;
+  awayLosses: number;
+}
+
+interface LeagueTeamMetrics {
+  snapshots: Map<string, LeagueTeamSnapshot>;
+  offenseValues: number[];
+  defenseValues: number[];
+  marginValues: number[];
+  homeWinPctValues: number[];
+}
+
+function normalizeTeamKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function toPct(wins: number, losses: number): number | null {
+  const total = wins + losses;
+  if (total <= 0) return null;
+  return round1((wins / total) * 100);
+}
+
+function percentileRank(value: number | null, values: number[], lowerIsBetter = false): number | null {
+  if (value == null) return null;
+  const numericValues = values.filter(item => Number.isFinite(item));
+  if (!numericValues.length) return null;
+
+  const adjustedValue = lowerIsBetter ? -value : value;
+  const adjustedValues = numericValues.map(item => (lowerIsBetter ? -item : item));
+  const lessCount = adjustedValues.filter(item => item < adjustedValue).length;
+  const equalCount = adjustedValues.filter(item => item === adjustedValue).length;
+  return round1(((lessCount + (equalCount * 0.5)) / adjustedValues.length) * 100);
+}
+
+function findSnapshot(
+  snapshots: Map<string, LeagueTeamSnapshot>,
+  teamName: string,
+): LeagueTeamSnapshot | null {
+  const normalized = normalizeTeamKey(teamName);
+  const direct = snapshots.get(normalized);
+  if (direct) return direct;
+
+  for (const [key, snapshot] of snapshots.entries()) {
+    if (key.includes(normalized) || normalized.includes(key)) return snapshot;
+  }
+
+  return null;
+}
+
+async function buildLeagueTeamMetrics(
+  supabase: SupabaseClient,
+  sport: string,
+): Promise<LeagueTeamMetrics | null> {
+  const sportType = SPORT_TYPE_MAP[sport];
+  if (!sportType) return null;
+
+  const { data: games, error } = await supabase
+    .from('espn_games_cache')
+    .select('home_team_name, away_team_name, home_team_abbrev, away_team_abbrev, home_team_logo, away_team_logo, home_score, away_score')
+    .eq('sport_type', sportType)
+    .eq('status', 'final');
+
+  if (error || !games?.length) return null;
+
+  const snapshots = new Map<string, LeagueTeamSnapshot>();
+
+  function getSnapshot(name: string, abbrev: string | null | undefined, logo: string | null | undefined): LeagueTeamSnapshot {
+    const key = normalizeTeamKey(name);
+    let snapshot = snapshots.get(key);
+    if (!snapshot) {
+      snapshot = {
+        name,
+        abbrev: abbrev || null,
+        logo: logo || null,
+        games: 0,
+        pointsFor: 0,
+        pointsAgainst: 0,
+        homeWins: 0,
+        homeLosses: 0,
+        awayWins: 0,
+        awayLosses: 0,
+      };
+      snapshots.set(key, snapshot);
+    } else {
+      if (!snapshot.abbrev && abbrev) snapshot.abbrev = abbrev;
+      if (!snapshot.logo && logo) snapshot.logo = logo;
+    }
+    return snapshot;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const game of games as any[]) {
+    const homeScore = typeof game.home_score === 'number' ? game.home_score : Number(game.home_score ?? 0);
+    const awayScore = typeof game.away_score === 'number' ? game.away_score : Number(game.away_score ?? 0);
+    if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) continue;
+
+    const home = getSnapshot(game.home_team_name, game.home_team_abbrev, game.home_team_logo);
+    const away = getSnapshot(game.away_team_name, game.away_team_abbrev, game.away_team_logo);
+
+    home.games += 1;
+    away.games += 1;
+    home.pointsFor += homeScore;
+    home.pointsAgainst += awayScore;
+    away.pointsFor += awayScore;
+    away.pointsAgainst += homeScore;
+
+    if (homeScore > awayScore) {
+      home.homeWins += 1;
+      away.awayLosses += 1;
+    } else {
+      home.homeLosses += 1;
+      away.awayWins += 1;
+    }
+  }
+
+  const computed = Array.from(snapshots.values())
+    .filter(snapshot => snapshot.games > 0)
+    .map(snapshot => {
+      const avgPointsFor = snapshot.pointsFor / snapshot.games;
+      const avgPointsAgainst = snapshot.pointsAgainst / snapshot.games;
+      return {
+        avgPointsFor,
+        avgPointsAgainst,
+        netMargin: avgPointsFor - avgPointsAgainst,
+        homeWinPct: toPct(snapshot.homeWins, snapshot.homeLosses),
+      };
+    });
+
+  return {
+    snapshots,
+    offenseValues: computed.map(item => item.avgPointsFor),
+    defenseValues: computed.map(item => item.avgPointsAgainst),
+    marginValues: computed.map(item => item.netMargin),
+    homeWinPctValues: computed.map(item => item.homeWinPct).filter((value): value is number => value != null),
+  };
 }
 
 async function buildTeamProfile(
   supabase: SupabaseClient,
   sport: string,
-  teamName: string,
+  requestedTeamName: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   eloData: any,
+  leagueMetrics: LeagueTeamMetrics | null,
 ): Promise<TeamProfile | null> {
-  const sportType = SPORT_TYPE_MAP[sport];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const allTeams = (eloData.topTeams || []) as any[];
   const team = allTeams.find((t: { name: string }) =>
-    t.name.toLowerCase().includes(teamName.toLowerCase()));
+    t.name.toLowerCase().includes(requestedTeamName.toLowerCase()));
   if (!team) return null;
 
-  // Get game data for averages
-  const { data: games } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, home_score, away_score, status')
-    .eq('sport_type', sportType)
-    .eq('status', 'final')
-    .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`);
+  const snapshot = leagueMetrics ? findSnapshot(leagueMetrics.snapshots, team.name) : null;
+  const gamesPlayed = snapshot?.games || 0;
+  const avgPointsFor = gamesPlayed > 0 ? round1(snapshot!.pointsFor / gamesPlayed) : 0;
+  const avgPointsAgainst = gamesPlayed > 0 ? round1(snapshot!.pointsAgainst / gamesPlayed) : 0;
+  const homeWins = snapshot?.homeWins ?? 0;
+  const homeLosses = snapshot?.homeLosses ?? 0;
+  const awayWins = snapshot?.awayWins ?? 0;
+  const awayLosses = snapshot?.awayLosses ?? 0;
 
-  let pf = 0, pa = 0, hw = 0, hl = 0, aw = 0, al = 0;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const g of (games || []) as any[]) {
-    const isHome = g.home_team_name.toLowerCase().includes(teamName.toLowerCase());
-    const ts = isHome ? (g.home_score ?? 0) : (g.away_score ?? 0);
-    const os = isHome ? (g.away_score ?? 0) : (g.home_score ?? 0);
-    pf += ts;
-    pa += os;
-    const won = ts > os;
-    if (isHome) { if (won) hw++; else hl++; }
-    else { if (won) aw++; else al++; }
-  }
-
-  const total = (games || []).length || 1;
   const elo = team.elo;
   const strengthLabel = elo >= 1600 ? 'Elite' : elo >= 1550 ? 'Strong' : elo >= 1500 ? 'Above Average' : elo >= 1450 ? 'Average' : 'Below Average';
 
   // Get trends
   let trendDescriptions: string[] = [];
   try {
-    const trendData = await detectTrends(supabase, sport, teamName);
+    const trendData = await detectTrends(supabase, sport, team.name);
     if (trendData.trends) {
       trendDescriptions = trendData.trends.slice(0, 3).map((t: { description: string }) => t.description);
     }
@@ -87,17 +238,92 @@ async function buildTeamProfile(
 
   return {
     name: team.name,
+    abbrev: snapshot?.abbrev || team.abbrev || null,
+    logo: snapshot?.logo || null,
     record: team.record,
     elo,
     eloRank: team.rank,
     recentForm: team.recentForm,
-    avgPointsFor: Math.round((pf / total) * 10) / 10,
-    avgPointsAgainst: Math.round((pa / total) * 10) / 10,
-    homeRecord: `${hw}-${hl}`,
-    awayRecord: `${aw}-${al}`,
+    avgPointsFor,
+    avgPointsAgainst,
+    netMargin: round1(avgPointsFor - avgPointsAgainst),
+    homeRecord: `${homeWins}-${homeLosses}`,
+    awayRecord: `${awayWins}-${awayLosses}`,
+    homeWinPct: toPct(homeWins, homeLosses),
     strengthLabel,
     trends: trendDescriptions,
   };
+}
+
+function buildTeamProfilePercentiles(
+  team: TeamProfile,
+  leagueMetrics: LeagueTeamMetrics | null,
+  eloValues: number[],
+  recentFormValues: number[],
+): TeamProfile['profilePercentiles'] {
+  return {
+    rating: percentileRank(team.elo, eloValues),
+    offense: percentileRank(team.avgPointsFor, leagueMetrics?.offenseValues || []),
+    defense: percentileRank(team.avgPointsAgainst, leagueMetrics?.defenseValues || [], true),
+    margin: percentileRank(team.netMargin, leagueMetrics?.marginValues || []),
+    homeEdge: percentileRank(team.homeWinPct, leagueMetrics?.homeWinPctValues || []),
+    form: percentileRank(team.recentForm, recentFormValues),
+  };
+}
+
+function buildTeamVisualizations(
+  sport: string,
+  team1: TeamProfile,
+  team2: TeamProfile,
+): ChatVisualization[] {
+  const axes = ['Rating', 'Offense', 'Defense', 'Net Margin', 'Home Edge', 'Form'];
+  const firstValues = [
+    team1.profilePercentiles?.rating ?? null,
+    team1.profilePercentiles?.offense ?? null,
+    team1.profilePercentiles?.defense ?? null,
+    team1.profilePercentiles?.margin ?? null,
+    team1.profilePercentiles?.homeEdge ?? null,
+    team1.profilePercentiles?.form ?? null,
+  ];
+  const secondValues = [
+    team2.profilePercentiles?.rating ?? null,
+    team2.profilePercentiles?.offense ?? null,
+    team2.profilePercentiles?.defense ?? null,
+    team2.profilePercentiles?.margin ?? null,
+    team2.profilePercentiles?.homeEdge ?? null,
+    team2.profilePercentiles?.form ?? null,
+  ];
+
+  if (![...firstValues, ...secondValues].some(value => value != null)) {
+    return [];
+  }
+
+  return [
+    {
+      id: `team-radar-${sport}-${normalizeTeamKey(team1.name)}-${normalizeTeamKey(team2.name)}`,
+      kind: 'radar_compare',
+      title: `${sport.toUpperCase()} Team Profile Radar`,
+      subtitle: 'League-relative percentile profile from current Elo, season scoring, margin, and home/form signals',
+      axes,
+      series: [
+        {
+          name: team1.abbrev || team1.name,
+          color: '#c4a35a',
+          values: firstValues,
+          fillOpacity: 0.18,
+        },
+        {
+          name: team2.abbrev || team2.name,
+          color: '#4a7bd0',
+          values: secondValues,
+          fillOpacity: 0.16,
+        },
+      ],
+      maxValue: 100,
+      valueFormat: 'percent_0',
+      footer: 'Percentiles are computed against teams with completed games in the current season for this sport.',
+    },
+  ];
 }
 
 /**
@@ -110,15 +336,25 @@ export async function compareTeams(supabase: SupabaseClient, sport: string, team
 
   const eloData = await getEloRatings(supabase, sport);
   if (eloData.error) return eloData;
+  const leagueMetrics = await buildLeagueTeamMetrics(supabase, sport);
+  const eloValues = Array.isArray(eloData.topTeams)
+    ? eloData.topTeams.map((team: { elo?: number }) => Number(team.elo)).filter((value: number) => Number.isFinite(value))
+    : [];
+  const recentFormValues = Array.isArray(eloData.topTeams)
+    ? eloData.topTeams.map((team: { recentForm?: number }) => Number(team.recentForm)).filter((value: number) => Number.isFinite(value))
+    : [];
 
   const [t1, t2] = await Promise.all([
-    buildTeamProfile(supabase, sport, team1Name, eloData),
-    buildTeamProfile(supabase, sport, team2Name, eloData),
+    buildTeamProfile(supabase, sport, team1Name, eloData, leagueMetrics),
+    buildTeamProfile(supabase, sport, team2Name, eloData, leagueMetrics),
   ]);
 
   if (!t1 || !t2) {
     return { error: `Could not find one or both teams: "${team1Name}", "${team2Name}"` };
   }
+
+  t1.profilePercentiles = buildTeamProfilePercentiles(t1, leagueMetrics, eloValues, recentFormValues);
+  t2.profilePercentiles = buildTeamProfilePercentiles(t2, leagueMetrics, eloValues, recentFormValues);
 
   // Build advantages
   const advantages: { category: string; winner: string; detail: string }[] = [];
@@ -187,12 +423,15 @@ export async function compareTeams(supabase: SupabaseClient, sport: string, team
   else if (t2Adv > t1Adv + 1) verdict = `${t2.name} has clear advantages in ${t2Adv} of ${advantages.length} categories.`;
   else verdict = `These teams are closely matched — ${t1Adv}-${t2Adv} in category advantages.`;
 
+  const visualizations = buildTeamVisualizations(sport, t1, t2);
+
   return {
     team1: t1,
     team2: t2,
     advantages,
     headToHead,
     verdict,
+    visualizations,
   } as ComparisonResult;
 }
 

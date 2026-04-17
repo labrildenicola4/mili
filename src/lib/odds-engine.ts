@@ -55,6 +55,8 @@ export interface MarketAnalysis {
 }
 
 export interface ModelVsMarket {
+  gameId: string;
+  gameDate: string;
   homeTeam: string;
   awayTeam: string;
   model: {
@@ -70,6 +72,10 @@ export interface ModelVsMarket {
     bookCount: number;
     spread: number | null;
     total: number | null;
+  };
+  bestLine: {
+    home: { book: string; odds: number } | null;
+    away: { book: string; odds: number } | null;
   };
   comparison: {
     homeEdge: number;       // model - market (positive = model thinks home is undervalued)
@@ -188,6 +194,7 @@ function compareModelToMarket(
   modelHomeProb: number,
   modelAwayProb: number,
   market: MarketAnalysis,
+  gameId: string,
   modelSource: string,
   eloHome?: number,
   eloAway?: number,
@@ -241,6 +248,8 @@ function compareModelToMarket(
   }
 
   return {
+    gameId,
+    gameDate: market.commenceTime.slice(0, 10),
     homeTeam: market.homeTeam,
     awayTeam: market.awayTeam,
     model: {
@@ -249,6 +258,16 @@ function compareModelToMarket(
       source: modelSource,
       eloHome,
       eloAway,
+    },
+    bestLine: {
+      home: market.bestLines.bestHome ? {
+        book: market.bestLines.bestHome.book,
+        odds: market.bestLines.bestHome.odds,
+      } : null,
+      away: market.bestLines.bestAway ? {
+        book: market.bestLines.bestAway.book,
+        odds: market.bestLines.bestAway.odds,
+      } : null,
     },
     market: {
       homeWinProb: market.consensus.homeWinProb,
@@ -358,6 +377,7 @@ export async function getModelVsMarket(
       expected,
       1 - expected,
       market,
+      event.id,
       `Elo Model (${homeElo.elo} vs ${awayElo.elo})`,
       homeElo.elo,
       awayElo.elo,

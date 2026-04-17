@@ -69,7 +69,7 @@ const get_nba_standings: FunctionDeclaration = {
 
 const get_nba_leaders: FunctionDeclaration = {
   name: 'get_nba_leaders',
-  description: 'Get top NBA stat leaders in points, rebounds, assists, steals, and blocks per game.',
+  description: 'Get current NBA per-game leaders in points, rebounds, assists, steals, and blocks. Uses current-season player data with a minimum-games filter to avoid tiny-sample noise.',
   parametersJsonSchema: { type: 'object', properties: {} },
 };
 
@@ -85,10 +85,51 @@ const get_nba_team_details: FunctionDeclaration = {
   },
 };
 
+const get_nba_player_stats: FunctionDeclaration = {
+  name: 'get_nba_player_stats',
+  description: 'Get an NBA player\'s season averages, team, position, and resolution details. Supports natural inputs like "2021 Steph", "Luka Mavs", or "Shai Thunder", with optional historical season lookup when data is available.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name, optionally including natural season or team hints like "2021 Steph" or "Luka Mavs".' },
+      season: { type: 'number', description: 'Optional explicit season start year, e.g. 2021 for the 2021-22 NBA season.' },
+    },
+    required: ['player_name'],
+  },
+};
+
+const get_nba_player_shot_profile: FunctionDeclaration = {
+  name: 'get_nba_player_shot_profile',
+  description: 'Get an NBA player\'s shot profile from stats.nba.com. Returns shot-diet mix, zone accuracy, rim vs mid-range vs three-point share, league-relative zone FG%, and chart-ready visuals. Supports natural inputs like "Steph", "2021 KD", or "Brunson Knicks".',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name, optionally including natural season or team hints like "2021 Steph" or "Brunson Knicks".' },
+      season: { type: 'number', description: 'Optional explicit season start year, e.g. 2021 for the 2021-22 NBA season.' },
+    },
+    required: ['player_name'],
+  },
+};
+
 const get_nba_team_rankings: FunctionDeclaration = {
   name: 'get_nba_team_rankings',
-  description: 'Get NBA team power rankings sorted by points per game, rebounds, assists, FG%, and 3-point percentage.',
+  description: 'Get NBA team power rankings built from current-season advanced metrics: net rating, offensive/defensive rating, pace, scoring margin, and Pythagorean over/under-performance.',
   parametersJsonSchema: { type: 'object', properties: {} },
+};
+
+const compare_nba_players: FunctionDeclaration = {
+  name: 'compare_nba_players',
+  description: 'Compare two NBA players side by side with chart-ready visualizations. Supports natural phrases like "2021 Steph vs 2025 Brunson", "2018 KD vs 2025 Wemby", or "Luka Mavs vs Shai Thunder". Optional season_1 and season_2 let Mili compare different seasons, including same-player season vs season. Returns per-game production, shooting efficiency, workload context, and radar-style profile visuals.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_1: { type: 'string', description: 'First player name, optionally including natural season or team hints like "2021 Steph" or "Luka Mavs".' },
+      player_2: { type: 'string', description: 'Second player name, optionally including natural season or team hints like "2025 Brunson" or "Shai Thunder".' },
+      season_1: { type: 'number', description: 'Optional explicit season start year for player_1, e.g. 2021 for the 2021-22 NBA season.' },
+      season_2: { type: 'number', description: 'Optional explicit season start year for player_2, e.g. 2025 for the 2025-26 NBA season.' },
+    },
+    required: ['player_1', 'player_2'],
+  },
 };
 
 // ============================================================
@@ -189,7 +230,7 @@ const get_mlb_team_details: FunctionDeclaration = {
 
 const get_mlb_player_stats: FunctionDeclaration = {
   name: 'get_mlb_player_stats',
-  description: 'Get MLB player season stats. Searches by name and returns batting stats (AVG, HR, RBI, OBP, SLG, OPS, H, R, BB, K, SB) or pitching stats (W, L, ERA, WHIP, IP, K, BB, SV). Automatically finds the player by name.',
+  description: 'Get MLB player season stats. Searches naturally by name and common shorthand, then returns batting stats (AVG, HR, RBI, OBP, SLG, OPS, H, R, BB, K, SB) or pitching stats (W, L, ERA, WHIP, IP, K, BB, SV). Automatically resolves likely player matches.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -240,7 +281,7 @@ const get_mlb_roster: FunctionDeclaration = {
 
 const get_mlb_matchup: FunctionDeclaration = {
   name: 'get_mlb_matchup',
-  description: 'Simulate an MLB matchup using Poisson run model. Returns win probabilities, most likely scores, and over/under lines (6.5-9.5). Uses real-time season stats from the MLB API.',
+  description: 'Simulate an MLB matchup using a Poisson run model. Returns win probabilities, extra-innings probability, most likely scores, and over/under lines (6.5-9.5). Uses real-time season stats from the MLB API.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -279,6 +320,18 @@ const get_mlb_expected_stats: FunctionDeclaration = {
   },
 };
 
+const get_mlb_hitter_contact_profile: FunctionDeclaration = {
+  name: 'get_mlb_hitter_contact_profile',
+  description: 'Build a full MLB hitter profile from season stats plus Statcast expected stats, percentiles, and sprint-speed data. Returns contact quality, plate discipline, athleticism, stolen bases, bolts, home-to-first time, regression signals, style tags, and a plain-English scouting summary.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Hitter name (e.g. "Aaron Judge", "Bobby Witt Jr.")' },
+    },
+    required: ['player_name'],
+  },
+};
+
 const get_mlb_percentiles: FunctionDeclaration = {
   name: 'get_mlb_percentiles',
   description: 'Get Statcast percentile rankings for an MLB player across 15+ metrics: xwOBA, exit velocity, barrel rate, sprint speed, chase rate, whiff rate, bat speed, OAA, and more. Shows where a player ranks league-wide (0-100 percentile).',
@@ -307,6 +360,34 @@ const get_mlb_pitch_arsenal: FunctionDeclaration = {
       pitcher_name: { type: 'string', description: 'Pitcher name (e.g. "Gerrit Cole", "Skenes")' },
     },
     required: ['pitcher_name'],
+  },
+};
+
+const get_mlb_pitcher_profile: FunctionDeclaration = {
+  name: 'get_mlb_pitcher_profile',
+  description: 'Build a full MLB pitcher profile from season stats plus Statcast expected stats, pitcher percentiles, and pitch-arsenal data. Returns bat-missing ability, contact management, command proxy, arsenal depth, regression signals, style tags, and a scouting-style summary.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      pitcher_name: { type: 'string', description: 'Pitcher name (e.g. "Paul Skenes", "Gerrit Cole")' },
+    },
+    required: ['pitcher_name'],
+  },
+};
+
+const compare_mlb_players: FunctionDeclaration = {
+  name: 'compare_mlb_players',
+  description: 'Compare two MLB players side by side and generate chart-ready visualizations. Supports hitters and pitchers. Optional season_1 and season_2 let Mili compare different years, including same-player season vs season. The player strings can also include natural hints like "Lindor 2022", "Perdomo Dbacks", or shorthand like "Vladdy" and "deGrom". Returns stat comparison, category edges, and visualization payloads for Statcast percentile radar charts, slash lines, expected stats, production totals, or pitcher prevention/contact metrics.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_1: { type: 'string', description: 'First player name' },
+      player_2: { type: 'string', description: 'Second player name' },
+      group: { type: 'string', description: '"hitting" or "pitching". Defaults to "hitting".' },
+      season_1: { type: 'number', description: 'Optional season year for the first player, e.g. 2022.' },
+      season_2: { type: 'number', description: 'Optional season year for the second player, e.g. 2025.' },
+    },
+    required: ['player_1', 'player_2'],
   },
 };
 
@@ -490,7 +571,7 @@ const get_soccer_team_style_profile: FunctionDeclaration = {
 
 const compare_soccer_team_styles: FunctionDeclaration = {
   name: 'compare_soccer_team_styles',
-  description: 'Compare two soccer teams stylistically across recent completed matches. Returns circulation, directness, crossing reliance, chance volume/quality, box access, set-piece pressure, and a stylistic clash summary. Use for questions like "how do these teams differ?" or "what kind of matchup is this?"',
+  description: 'Compare two soccer teams stylistically across recent completed matches. Returns circulation, directness, crossing reliance, chance volume/quality, box access, set-piece pressure, a stylistic clash summary, and radar-chart visualization data. Use for questions like "how do these teams differ?" or "what kind of matchup is this?"',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -512,6 +593,126 @@ const get_soccer_matchup_intelligence: FunctionDeclaration = {
       sample_size: { type: 'number', description: 'How many recent completed matches to analyze per team. Defaults to 6, max 12.' },
     },
     required: ['fixture_id'],
+  },
+};
+
+const get_soccer_progressive_passing_profile: FunctionDeclaration = {
+  name: 'get_soccer_progressive_passing_profile',
+  description: 'Analyze a soccer player\'s progressive passing from recent fixtures. Returns total progressive passes, completion, per-90 estimate, lane split, and sample passes. Requires coordinate-rich event data; if that data is missing, it will say so clearly.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name (e.g. "Pedri", "Lamine Yamal")' },
+      team_id: { type: 'number', description: 'API-Football team ID for the player\'s team' },
+      competition_id: { type: 'number', description: 'Optional league/competition filter' },
+      sample_size: { type: 'number', description: 'Recent completed matches to analyze. Defaults to 6, max 12.' },
+      start_zone: { type: 'string', description: '"defensive_third", "middle_third", "attacking_third", or "any". Defaults to "any".' },
+    },
+    required: ['player_name', 'team_id'],
+  },
+};
+
+const get_soccer_team_spatial_profile: FunctionDeclaration = {
+  name: 'get_soccer_team_spatial_profile',
+  description: 'Analyze a soccer team\'s coordinate-rich event footprint across recent completed matches. Returns heat-map style zone usage, lane shares, final-third entries by lane, progressive pass/carry mix, shot-location bias, and a best-effort pass network when receiver data exists.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team_id: { type: 'number', description: 'API-Football team ID' },
+      competition_id: { type: 'number', description: 'Optional league/competition filter' },
+      sample_size: { type: 'number', description: 'Recent completed matches to analyze. Defaults to 6, max 12.' },
+    },
+    required: ['team_id'],
+  },
+};
+
+// ============================================================
+// Soccer xG Tool Declarations (Understat)
+// ============================================================
+
+const get_soccer_xg_table: FunctionDeclaration = {
+  name: 'get_soccer_xg_table',
+  description: 'Get xG league table — expected points vs actual points, xG, xGA, PPDA (pressing intensity), deep completions. Shows which teams are overperforming or getting lucky. Supports historical seasons for the major Understat leagues.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      league: { type: 'string', description: 'League: "EPL", "La_Liga", "Bundesliga", "Serie_A", or "Ligue_1"' },
+      season: { type: 'number', description: 'Optional season start year, e.g. 2021 for the 2021-22 season.' },
+    },
+    required: ['league'],
+  },
+};
+
+const get_soccer_player_xg: FunctionDeclaration = {
+  name: 'get_soccer_player_xg',
+  description: 'Get a soccer player\'s xG and xA breakdown — goals vs expected goals, assists vs expected assists, NPxG, xG per shot, xG per 90, shot volume, key passes, and match-by-match log. Supports natural player shorthand like "KDB" or "Vini", identifies luck and regression candidates, and supports historical seasons.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_name: { type: 'string', description: 'Player name (e.g. "Saka", "Haaland", "Mbappé")' },
+      league: { type: 'string', description: 'Optional league filter: "EPL", "La_Liga", etc.' },
+      season: { type: 'number', description: 'Optional season start year, e.g. 2021 for the 2021-22 season.' },
+    },
+    required: ['player_name'],
+  },
+};
+
+const compare_soccer_players: FunctionDeclaration = {
+  name: 'compare_soccer_players',
+  description: 'Compare two soccer players side by side using Understat attacking and creation data, including historical season-vs-season comparisons like "2021 Kimmich vs 2025 Camavinga". Supports optional per-player season selection, optional league filters, and common shorthand like "KDB" or "Vini Jr". Returns numeric comparison plus chart-ready visualizations for per-90 profile shape, expected output, and involvement volume.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      player_1: { type: 'string', description: 'First player name, optionally including a natural season hint like "2021 Kimmich".' },
+      player_2: { type: 'string', description: 'Second player name, optionally including a natural season hint like "2025 Camavinga".' },
+      season_1: { type: 'number', description: 'Optional explicit season start year for player_1.' },
+      season_2: { type: 'number', description: 'Optional explicit season start year for player_2.' },
+      league_1: { type: 'string', description: 'Optional Understat league filter for player_1: "EPL", "La_Liga", "Bundesliga", "Serie_A", or "Ligue_1".' },
+      league_2: { type: 'string', description: 'Optional Understat league filter for player_2: "EPL", "La_Liga", "Bundesliga", "Serie_A", or "Ligue_1".' },
+    },
+    required: ['player_1', 'player_2'],
+  },
+};
+
+const get_soccer_xg_leaders: FunctionDeclaration = {
+  name: 'get_soccer_xg_leaders',
+  description: 'Get top xG, xA, or NPxG leaders in a league. Shows who creates the highest-quality chances beyond just goal/assist counts. Includes xGChain and xGBuildup for involvement metrics, with optional historical season selection.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      league: { type: 'string', description: 'League: "EPL", "La_Liga", "Bundesliga", "Serie_A", or "Ligue_1"' },
+      season: { type: 'number', description: 'Optional season start year, e.g. 2021 for the 2021-22 season.' },
+      sort_by: { type: 'string', description: '"xG", "xA", or "npxG". Defaults to "xG".' },
+    },
+    required: ['league'],
+  },
+};
+
+const get_soccer_match_xg: FunctionDeclaration = {
+  name: 'get_soccer_match_xg',
+  description: 'Get xG data for a specific soccer match — per-player xG/xA, team totals, and whether the result was deserved. Prefer fixture_id in normal Mili chat; match_id is only for direct Understat lookups. Best for questions about deserved winners, clinical finishing, and xG-based match reviews.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      fixture_id: { type: 'number', description: 'Preferred: Mili fixture ID from get_soccer_fixtures or get_soccer_match_details' },
+      match_id: { type: 'number', description: 'Optional direct Understat match ID if you already know it' },
+    },
+  },
+};
+
+const get_soccer_team_process_profile: FunctionDeclaration = {
+  name: 'get_soccer_team_process_profile',
+  description: 'Get a soccer team\'s league-relative process profile from Understat. Returns xG, xGA, xPTS, PPDA, deep completions, regression/luck context, and chart-ready visualization data. Best for questions like "is this team real?", "are they overperforming?", or "what does the underlying process say?".',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team: { type: 'string', description: 'Team name (e.g. "Arsenal", "Inter", "Bayern")' },
+      league: { type: 'string', description: 'Optional Understat league name/key: "EPL", "La_Liga", "Bundesliga", "Serie_A", or "Ligue_1".' },
+      season: { type: 'number', description: 'Optional season start year, e.g. 2025 for the 2025-26 season.' },
+      competition_id: { type: 'number', description: 'Optional API-Football competition ID like 39 for Premier League.' },
+      team_id: { type: 'number', description: 'Optional API-Football team ID for easier resolution.' },
+    },
+    required: ['team'],
   },
 };
 
@@ -551,7 +752,7 @@ const get_odds_comparison: FunctionDeclaration = {
 
 const search_players: FunctionDeclaration = {
   name: 'search_players',
-  description: 'Search for a player by name across all sports. Returns matching players with their current team, position, and key stats. Use this when the user mentions a player name and you need to look up their data.',
+  description: 'Search for a player by name across all sports. Supports partial names and, for supported sports, common shorthand like "KD", "Wemby", "Vladdy", or "KDB". Returns matching players with their current team, position, and key stats.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -772,7 +973,7 @@ const get_daily_digest: FunctionDeclaration = {
 
 const compare_teams: FunctionDeclaration = {
   name: 'compare_teams',
-  description: 'Compare two teams side by side — Elo rating, offense, defense, recent momentum, home/away splits, trends, and head-to-head record. Returns categorical advantages and a verdict. Great for "who\'s better?" questions.',
+  description: 'Compare two teams side by side — Elo rating, offense, defense, recent momentum, home/away splits, trends, and head-to-head record. Returns categorical advantages, a verdict, and radar-chart visualization data built from league-relative team percentiles. Great for "who\'s better?" questions.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -781,6 +982,22 @@ const compare_teams: FunctionDeclaration = {
       team_2: { type: 'string', description: 'Second team name' },
     },
     required: ['sport', 'team_1', 'team_2'],
+  },
+};
+
+const get_team_dashboard: FunctionDeclaration = {
+  name: 'get_team_dashboard',
+  description: 'Build a chart-rich single-team dashboard for NBA, MLB, or soccer. Returns a scouting-style summary, key Moneyball signals, and visualization payloads for profile wheels and supporting bar/pie charts. For soccer, optional competition_id narrows the sample and optional sample_size controls how many recent completed matches are analyzed, and major leagues add league-relative xG/xPTS regression context.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      sport: { type: 'string', description: 'Sport key: nba, mlb, or soccer' },
+      team: { type: 'string', description: 'Team name (e.g. "Thunder", "Yankees", "Arsenal")' },
+      team_id: { type: 'number', description: 'Optional soccer team ID for exact resolution.' },
+      competition_id: { type: 'number', description: 'Optional soccer competition/league ID filter.' },
+      sample_size: { type: 'number', description: 'Optional soccer sample size for recent completed matches. Defaults to 6, max 12.' },
+    },
+    required: ['sport', 'team'],
   },
 };
 
@@ -905,11 +1122,11 @@ const simulate_bracket: FunctionDeclaration = {
 
 const get_advanced_stats: FunctionDeclaration = {
   name: 'get_advanced_stats',
-  description: 'Get advanced analytics for a team: Offensive/Defensive Rating, Net Rating, Four Factors (NBA), Pythagorean expected wins, scoring distributions, Poisson goal models (soccer/hockey/MLB), margin analysis, and consistency metrics. Shows where a team is lucky, unlucky, or due for regression.',
+  description: 'Get advanced analytics for a team: Offensive/Defensive Rating, Net Rating, Four Factors (NBA), Pythagorean expected wins, scoring distributions, Poisson goal models (soccer/hockey/MLB), margin analysis, and consistency metrics. For soccer, this now includes Understat process context like xG, xGA, xPTS, PPDA, and regression signals.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
-      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl' },
+      sport: { type: 'string', description: 'Sport key: nba, nfl, mlb, ncaab, cfb, nhl, soccer' },
       team: { type: 'string', description: 'Team name (e.g., "Lakers", "Chiefs", "Yankees")' },
     },
     required: ['sport', 'team'],
@@ -1052,19 +1269,21 @@ const get_model_performance: FunctionDeclaration = {
 
 export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   // NBA
-  get_nba_games, get_nba_game_details, get_nba_standings, get_nba_leaders, get_nba_team_details, get_nba_team_rankings,
+  get_nba_games, get_nba_game_details, get_nba_standings, get_nba_leaders, get_nba_team_details, get_nba_player_stats, get_nba_player_shot_profile, get_nba_team_rankings, compare_nba_players,
   // NFL
   get_nfl_games, get_nfl_game_details, get_nfl_standings, get_nfl_leaders, get_nfl_team_stats,
   // MLB
   get_mlb_games, get_mlb_game_details, get_mlb_standings, get_mlb_team_details,
   get_mlb_player_stats, get_mlb_live_play, get_mlb_leaders, get_mlb_roster, get_mlb_matchup,
-  get_mlb_statcast_leaders, get_mlb_expected_stats, get_mlb_percentiles, get_mlb_sprint_speed, get_mlb_pitch_arsenal,
+  get_mlb_statcast_leaders, get_mlb_expected_stats, get_mlb_hitter_contact_profile, get_mlb_percentiles, get_mlb_sprint_speed, get_mlb_pitch_arsenal, get_mlb_pitcher_profile, compare_mlb_players,
   // College Basketball
   get_college_basketball_games, get_college_basketball_game_details, get_college_basketball_standings, get_college_basketball_rankings,
   // College Football
   get_college_football_games, get_college_football_standings, get_college_football_rankings,
   // Soccer
-  get_soccer_fixtures, get_soccer_match_details, get_soccer_match_intelligence, get_soccer_match_style_profile, get_soccer_standings, get_soccer_top_scorers, get_soccer_team_info, get_soccer_team_style_profile, compare_soccer_team_styles, get_soccer_matchup_intelligence,
+  get_soccer_fixtures, get_soccer_match_details, get_soccer_match_intelligence, get_soccer_match_style_profile, get_soccer_standings, get_soccer_top_scorers, get_soccer_team_info, get_soccer_team_style_profile, compare_soccer_team_styles, get_soccer_matchup_intelligence, get_soccer_progressive_passing_profile,
+  get_soccer_team_spatial_profile,
+  get_soccer_xg_table, get_soccer_player_xg, compare_soccer_players, get_soccer_xg_leaders, get_soccer_match_xg, get_soccer_team_process_profile,
   // Odds & Betting
   get_game_odds, get_odds_comparison,
   // Search & Analysis
@@ -1080,14 +1299,9 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   // Daily Digest
   get_daily_digest,
   // Comparison & Simulation
-  compare_teams, simulate_season,
+  compare_teams, get_team_dashboard, simulate_season,
   // Convince Me
   convince_me,
-  // March Madness
-  get_march_madness_bracket, get_march_madness_upsets, get_march_madness_cinderellas,
-  get_march_madness_predictions, get_march_madness_recap, get_march_madness_stats,
-  // Tournament Analytics
-  get_tournament_profiles, get_team_tournament_profile, simulate_bracket,
   // Advanced Analytics (Moneyball Engine)
   get_advanced_stats, get_market_odds, find_value_opportunities,
   get_model_probability, get_prediction_calibration, run_scoring_simulation,

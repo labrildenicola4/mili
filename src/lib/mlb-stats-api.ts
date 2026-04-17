@@ -6,6 +6,7 @@
 // Supabase cache tables serve as fallback only.
 
 import { ResponseCache } from './cache';
+import { buildPlayerQueryVariants, scorePlayerNameMatch } from './comparison-targets';
 
 const MLB_API = 'https://statsapi.mlb.com/api/v1';
 const MLB_API_LIVE = 'https://statsapi.mlb.com/api/v1.1';
@@ -38,6 +39,7 @@ interface MLBTeamInfo {
   teamName: string; // short name (e.g. "Yankees")
   division: string;
   league: string;
+  aliases?: string[];
 }
 
 export const MLB_TEAMS: MLBTeamInfo[] = [
@@ -56,7 +58,7 @@ export const MLB_TEAMS: MLBTeamInfo[] = [
   // AL West
   { id: 117, name: 'Houston Astros', abbreviation: 'HOU', teamName: 'Astros', division: 'AL West', league: 'AL' },
   { id: 108, name: 'Los Angeles Angels', abbreviation: 'LAA', teamName: 'Angels', division: 'AL West', league: 'AL' },
-  { id: 133, name: 'Oakland Athletics', abbreviation: 'OAK', teamName: 'Athletics', division: 'AL West', league: 'AL' },
+  { id: 133, name: 'Athletics', abbreviation: 'OAK', teamName: 'Athletics', division: 'AL West', league: 'AL', aliases: ["A's", 'As', 'Oakland Athletics'] },
   { id: 136, name: 'Seattle Mariners', abbreviation: 'SEA', teamName: 'Mariners', division: 'AL West', league: 'AL' },
   { id: 140, name: 'Texas Rangers', abbreviation: 'TEX', teamName: 'Rangers', division: 'AL West', league: 'AL' },
   // NL East
@@ -108,7 +110,8 @@ export function findMLBTeam(query: string): MLBTeamInfo | null {
   // Partial match (contains)
   const byPartial = MLB_TEAMS.find(t =>
     t.name.toLowerCase().includes(q) ||
-    t.teamName.toLowerCase().includes(q),
+    t.teamName.toLowerCase().includes(q) ||
+    (t.aliases || []).some(alias => alias.toLowerCase().includes(q) || q.includes(alias.toLowerCase())),
   );
   return byPartial || null;
 }
@@ -215,20 +218,11 @@ export async function fetchMLBBoxscore(gamePk: number): Promise<any> {
   const url = `${MLB_API}/game/${gamePk}/boxscore`;
   const raw = await mlbFetch(url, `boxscore:${gamePk}`, TTL.BOXSCORE_LIVE);
 
-  const result = {
+  return {
     gamePk,
     away: cleanBoxscoreTeam(raw.teams?.away),
     home: cleanBoxscoreTeam(raw.teams?.home),
   };
-
-  // Re-cache with longer TTL if game is final
-  // (We check by seeing if batting stats are populated — final games have complete data)
-  const awayBatters = result.away?.batters?.length || 0;
-  if (awayBatters > 0) {
-    mlbCache.set(`boxscore:${gamePk}`, raw, TTL.BOXSCORE_FINAL);
-  }
-
-  return result;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -350,7 +344,7 @@ export async function fetchMLBStandings(season?: number): Promise<any> {
   const divisions = raw.records.map((div: {
     division?: { name?: string };
     teamRecords?: Array<{
-      team?: { name?: string; abbreviation?: string };
+      team?: { id?: number; name?: string; abbreviation?: string };
       wins?: number;
       losses?: number;
       winningPercentage?: string;
@@ -370,6 +364,7 @@ export async function fetchMLBStandings(season?: number): Promise<any> {
         (r: { type?: string }) => r.type === 'lastTen',
       );
       return {
+        id: t.team?.id,
         name: t.team?.name,
         abbreviation: t.team?.abbreviation,
         wins: t.wins,
@@ -510,20 +505,55 @@ export async function fetchMLBLeaders(categories: string[], season?: number): Pr
 // ============================================================
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function fetchMLBPlayerWithStats(playerName: string, group: 'hitting' | 'pitching' = 'hitting'): Promise<any> {
+export async function fetchMLBPlayerWithStats(
+  playerName: string,
+  group: 'hitting' | 'pitching' = 'hitting',
+  season?: number,
+): Promise<any> {
   // Step 1: Search for the player
-  const players = await fetchMLBPlayerSearch(playerName);
-  if (players.error) return players;
+  const searchVariants = buildPlayerQueryVariants(playerName, 'mlb').slice(0, 3);
+  const searchResults = await Promise.all(
+    searchVariants.map(variant =>
+      fetchMLBPlayerSearch(variant).catch(() => ({ error: `Search failed for ${variant}` })),
+    ),
+  );
 
-  const player = Array.isArray(players) ? players[0] : null;
-  if (!player) return { error: `No MLB player found matching "${playerName}".` };
+  const candidates = searchResults
+    .flatMap(result => Array.isArray(result) ? result : [])
+    .filter((player, index, all) => all.findIndex(candidate => candidate.id === player.id) === index);
+  if (candidates.length === 0) return { error: `No MLB player found matching "${playerName}".` };
 
-  // Step 2: Get their season stats
-  const stats = await fetchMLBPlayerStats(player.id, group);
+  const scored = candidates
+    .map(player => ({ player, score: scoreMLBPlayerMatch(playerName, player) }))
+    .sort((a, b) => b.score - a.score);
+
+  const alternatives = scored.slice(1, 4).map(entry => entry.player);
+  const attemptedErrors: string[] = [];
+  const requestedSeason = season || new Date().getFullYear();
+
+  for (const entry of scored) {
+    const stats = await fetchMLBPlayerStats(entry.player.id, group, requestedSeason);
+    if (!stats.error) {
+      return {
+        player: entry.player,
+        seasonStats: stats,
+        ...(entry.score < 120 || alternatives.length > 0
+          ? {
+              warning: `Matched "${playerName}" to ${entry.player.name}${alternatives.length > 0 ? ' from multiple candidates' : ''}.`,
+              alternatives,
+            }
+          : {}),
+      };
+    }
+    attemptedErrors.push(`${entry.player.name}: ${stats.error}`);
+  }
 
   return {
-    player,
-    seasonStats: stats.error ? null : stats,
+    player: scored[0].player,
+    seasonStats: null,
+    warning: `Found player matches for "${playerName}", but no ${group} season stats were available for ${requestedSeason} among the top candidates.`,
+    alternatives,
+    attemptedErrors,
   };
 }
 
@@ -533,4 +563,21 @@ export async function fetchMLBPlayerWithStats(playerName: string, group: 'hittin
 
 function todayET(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+function normalizePlayerName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function scoreMLBPlayerMatch(
+  query: string,
+  player: { name?: string; active?: boolean; team?: string | null },
+): number {
+  const normalizedName = normalizePlayerName(player.name || '');
+  if (!normalizedName) return 0;
+
+  let score = scorePlayerNameMatch(query, player.name || '', 'mlb');
+  if (player.active) score += 10;
+  if (player.team) score += 3;
+  return score;
 }

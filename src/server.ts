@@ -35,6 +35,9 @@ export { generateDailyDigest, getMultiSportDigest } from './lib/daily-digest';
 
 // Comparison & Simulation
 export { compareTeams, simulateSeason } from './lib/comparison';
+export { getTeamDashboard } from './lib/team-dashboard';
+export { getSoccerTeamProcessProfile, type SoccerTeamProcessProfile } from './lib/soccer-process';
+export { fetchNBAPlayerShotProfile, type NBAPlayerShotProfileResult, type NBAShotZoneProfile } from './lib/nba-player-stats';
 
 // Convince Me
 export { convinceMe } from './lib/convince-me';
@@ -101,3 +104,40 @@ export { getPlayerImpact, type PlayerImpact, type PlayerAbsence } from './lib/pl
 
 // Line Movement Tracker
 export { captureOddsSnapshot, captureOddsBatch, getLineMovement, type LineMovement, type OddsSnapshot } from './lib/line-movement';
+
+// MLB Intelligence
+export {
+  analyzeMLBHitterProfile,
+  analyzeMLBPitcherProfile,
+  type MLBHitterContactProfile,
+  type MLBPitcherProfile,
+} from './lib/mlb-intelligence';
+
+// Soccer Event Intelligence
+export { analyzeSoccerProgressivePassingProfile, analyzeSoccerTeamSpatialProfile } from './lib/soccer-events/intelligence';
+export type {
+  SoccerProgressivePassingProfile,
+  SoccerProgressivePassSample,
+  SoccerPassConnectionSummary,
+  SoccerFieldThird,
+  SoccerLane,
+  NormalizedSoccerEvent,
+  SoccerSpatialZoneCell,
+  SoccerTeamSpatialProfile,
+} from './lib/soccer-events/types';
+
+// Soccer Match Intelligence
+export {
+  analyzeSoccerMatch,
+  analyzeSoccerStyleProfile,
+  analyzeSoccerTeamStyle,
+  compareSoccerTeamStyles,
+  analyzeSoccerMatchup,
+  type SoccerMatchIntelligence,
+  type SoccerMatchupIntelligence,
+  type SoccerMatchStyleProfile,
+  type SoccerTeamStyleComparison,
+  type SoccerTeamStyleReport,
+  type SoccerTeamPassingProfile,
+  type SoccerTeamStyleProfile,
+} from './lib/soccer-intelligence';

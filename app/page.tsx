@@ -1,17 +1,8 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-
-interface Message {
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-interface ToolCall {
-  name: string;
-  displayName: string;
-  done: boolean;
-}
+import { useChat } from '../src/hooks/use-chat';
+import { MiliLogo } from '../src/components/MiliLogo';
 
 const SUGGESTED = [
   { label: 'Simulate the NBA', query: "Simulate the rest of the NBA season — who wins the title?" },
@@ -33,15 +24,16 @@ const DEBATE_STARTERS = [
 ];
 
 export default function MiliTestApp() {
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [activeTools, setActiveTools] = useState<ToolCall[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [debateMode, setDebateMode] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const { messages, isStreaming, activeTools, error, sendMessage: sendChatMessage } = useChat({
+    apiEndpoint: '/api/chat',
+    mode: debateMode ? 'debate' : undefined,
+    historyLimit: 20,
+  });
 
   const scrollToBottom = useCallback(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -61,110 +53,13 @@ export default function MiliTestApp() {
     if (!msg || isStreaming) return;
 
     setInput('');
-    setError(null);
-    setActiveTools([]);
-
-    const userMessage: Message = { role: 'user', content: msg };
-    const updated = [...messages, userMessage];
-    setMessages(updated);
-    setIsStreaming(true);
 
     // Reset textarea height
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
     }
 
-    try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: msg,
-          history: updated.slice(-20),
-          mode: debateMode ? 'debate' : undefined,
-        }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Request failed' }));
-        setError(err.message || err.error || `Error ${res.status}`);
-        setIsStreaming(false);
-        return;
-      }
-
-      const reader = res.body?.getReader();
-      if (!reader) {
-        setError('No response stream');
-        setIsStreaming(false);
-        return;
-      }
-
-      const decoder = new TextDecoder();
-      let assistantContent = '';
-      let buffer = '';
-
-      setMessages(prev => [...prev, { role: 'assistant', content: '' }]);
-
-      let streamDone = false;
-      while (!streamDone) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          try {
-            const data = JSON.parse(line.slice(6));
-
-            if (data.type === 'done') {
-              streamDone = true;
-              break;
-            }
-
-            if (data.type === 'text') {
-              assistantContent += data.content;
-              setMessages(prev => {
-                const u = [...prev];
-                u[u.length - 1] = { role: 'assistant', content: assistantContent };
-                return u;
-              });
-            }
-
-            if (data.type === 'tool_call') {
-              setActiveTools(prev => [...prev, {
-                name: data.name,
-                displayName: data.displayName,
-                done: false,
-              }]);
-            }
-
-            if (data.type === 'tool_result') {
-              setActiveTools(prev =>
-                prev.map(t => t.name === data.name && !t.done ? { ...t, done: true } : t)
-              );
-            }
-
-            if (data.type === 'warning') {
-              setError(data.message);
-            }
-
-            if (data.type === 'error') {
-              setError(data.message);
-            }
-          } catch {
-            // skip malformed
-          }
-        }
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Connection failed');
-    } finally {
-      setIsStreaming(false);
-      setActiveTools([]);
-    }
+    await sendChatMessage(msg);
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -194,22 +89,7 @@ export default function MiliTestApp() {
         alignItems: 'center',
         gap: 14,
       }}>
-        {/* Logo */}
-        <div style={{
-          width: 38,
-          height: 38,
-          borderRadius: 12,
-          background: `linear-gradient(135deg, var(--accent), var(--gold))`,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxShadow: '0 0 12px rgba(196, 163, 90, 0.2)',
-          flexShrink: 0,
-        }}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
-          </svg>
-        </div>
+        <MiliLogo size={40} />
 
         <div style={{ flex: 1 }}>
           <h1 className="font-display" style={{
@@ -233,7 +113,7 @@ export default function MiliTestApp() {
 
         {/* Stats badge */}
         <div className="glass-badge" style={{ color: 'var(--text-secondary)' }}>
-          {queryCount > 0 ? `${queryCount} queries` : '48 tools'}
+          {queryCount > 0 ? `${queryCount} queries` : 'Live sports data'}
         </div>
       </header>
 
@@ -249,21 +129,8 @@ export default function MiliTestApp() {
         {/* Empty state */}
         {messages.length === 0 && (
           <div className="page-enter" style={{ textAlign: 'center', paddingTop: '12vh' }}>
-            {/* Hero sparkle icon */}
-            <div style={{
-              width: 64,
-              height: 64,
-              borderRadius: 20,
-              background: 'linear-gradient(135deg, var(--accent), var(--gold))',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginBottom: 20,
-              boxShadow: '0 0 30px rgba(196, 163, 90, 0.15)',
-            }}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
-              </svg>
+            <div style={{ display: 'inline-flex', marginBottom: 20 }}>
+              <MiliLogo size={126} variant="hero" />
             </div>
 
             <h2 className="font-display" style={{
@@ -287,41 +154,6 @@ export default function MiliTestApp() {
 
             {/* Mode buttons */}
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 28 }}>
-              {/* March Madness */}
-              <a
-                href="/bracket"
-                className="glass-card"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '12px 20px',
-                  textDecoration: 'none',
-                  cursor: 'pointer',
-                  borderColor: 'rgba(196, 163, 90, 0.25)',
-                  background: 'linear-gradient(135deg, rgba(196, 163, 90, 0.06), rgba(100, 160, 70, 0.04))',
-                  transition: 'all 0.3s ease',
-                }}
-                onMouseOver={e => {
-                  e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.4)';
-                  e.currentTarget.style.transform = 'scale(1.02)';
-                }}
-                onMouseOut={e => {
-                  e.currentTarget.style.borderColor = 'rgba(196, 163, 90, 0.25)';
-                  e.currentTarget.style.transform = 'scale(1)';
-                }}
-              >
-                <span style={{ fontSize: 18 }}>&#127942;</span>
-                <div style={{ textAlign: 'left' }}>
-                  <p className="font-display" style={{ fontSize: 14, fontWeight: 600, color: 'var(--gold)' }}>
-                    March Madness
-                  </p>
-                  <p className="font-mono" style={{ fontSize: 8, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                    Interactive bracket
-                  </p>
-                </div>
-              </a>
-
               {/* Debate Mode toggle */}
               <button
                 onClick={() => setDebateMode(!debateMode)}
@@ -419,7 +251,47 @@ export default function MiliTestApp() {
               }}
             >
               {msg.role === 'assistant' ? (
-                <MarkdownContent content={msg.content} />
+                <>
+                  <MarkdownContent content={msg.content} />
+                  {msg.sources && msg.sources.length > 0 && (
+                    <div style={{
+                      marginTop: 10,
+                      paddingTop: 8,
+                      borderTop: '1px solid rgba(196, 163, 90, 0.12)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}>
+                      <p className="font-mono" style={{
+                        margin: 0,
+                        fontSize: 10,
+                        letterSpacing: '0.08em',
+                        textTransform: 'uppercase',
+                        color: 'var(--gold)',
+                      }}>
+                        Sources
+                      </p>
+                      {msg.sources.map(source => (
+                        <a
+                          key={source.uri}
+                          href={source.uri}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-secondary)',
+                            textDecoration: 'none',
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          <strong style={{ color: 'var(--text)' }}>{source.title}</strong>
+                          {' '}
+                          <span>({source.domain})</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </>
               ) : (
                 <span style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</span>
               )}

@@ -4,7 +4,7 @@
 
 import { getGeminiClient, getSystemPrompt, GEMINI_MODEL, MAX_TOOL_ITERATIONS } from '../lib/gemini';
 import { TOOL_DECLARATIONS, executeToolCall } from '../lib/tools';
-import { TOOL_DISPLAY_NAMES } from '../types';
+import { TOOL_DISPLAY_NAMES, type ChatVisualization, type GroundingSource } from '../types';
 import {
   checkRateLimit,
   validateChatInput,
@@ -42,6 +42,90 @@ interface ChatContext {
     responseText: string;
     toolsUsed: string[];
   }) => Promise<void>;
+}
+
+function getSourceDomain(uri: string): string {
+  try {
+    return new URL(uri).hostname.replace(/^www\./, '');
+  } catch {
+    return uri;
+  }
+}
+
+function toGroundingSource(raw: unknown): GroundingSource | null {
+  const candidate = raw as Record<string, unknown> | null | undefined;
+  const source = (candidate?.web || candidate?.source || candidate?.retrievedContext || candidate) as Record<string, unknown> | null | undefined;
+  const uri = typeof source?.uri === 'string'
+    ? source.uri
+    : typeof source?.url === 'string'
+      ? source.url
+      : null;
+  if (!uri || !/^https?:\/\//.test(uri)) return null;
+
+  const domain = getSourceDomain(uri);
+  const title = typeof source?.title === 'string' && source.title.trim().length > 0
+    ? source.title.trim()
+    : domain;
+
+  return { title, uri, domain };
+}
+
+function dedupeSources(sources: GroundingSource[]): GroundingSource[] {
+  const byUri = new Map<string, GroundingSource>();
+  for (const source of sources) byUri.set(source.uri, source);
+  return Array.from(byUri.values());
+}
+
+function extractGroundingSources(candidate: unknown): GroundingSource[] {
+  const typedCandidate = candidate as Record<string, unknown> | null | undefined;
+  const groundingMetadata = typedCandidate?.groundingMetadata as Record<string, unknown> | undefined;
+  const citationMetadata = typedCandidate?.citationMetadata as Record<string, unknown> | undefined;
+  const sourceLists = [
+    groundingMetadata?.groundingChunks,
+    groundingMetadata?.sources,
+    citationMetadata?.citationSources,
+  ];
+
+  const extracted: GroundingSource[] = [];
+  for (const sourceList of sourceLists) {
+    if (!Array.isArray(sourceList)) continue;
+    for (const item of sourceList) {
+      const source = toGroundingSource(item);
+      if (source) extracted.push(source);
+    }
+  }
+
+  return dedupeSources(extracted);
+}
+
+function extractVisualizations(candidate: unknown): ChatVisualization[] {
+  const typedCandidate = candidate as Record<string, unknown> | null | undefined;
+  const raw = typedCandidate?.visualizations;
+  if (!Array.isArray(raw)) return [];
+
+  return raw.filter((item): item is ChatVisualization => {
+    const chart = item as Record<string, unknown> | null | undefined;
+    if (!chart || typeof chart !== 'object') return false;
+    if (typeof chart.id !== 'string' || typeof chart.title !== 'string' || typeof chart.kind !== 'string') return false;
+
+    if (chart.kind === 'bar') {
+      return Array.isArray(chart.categories) && Array.isArray(chart.series);
+    }
+
+    if (chart.kind === 'pie') {
+      return Array.isArray(chart.slices);
+    }
+
+    if (chart.kind === 'radial_profile') {
+      return Array.isArray(chart.metrics);
+    }
+
+    if (chart.kind === 'radar_compare') {
+      return Array.isArray(chart.axes) && Array.isArray(chart.series);
+    }
+
+    return false;
+  });
 }
 
 /**
@@ -146,6 +230,7 @@ export function handleMiliChat(
         const ai = getGeminiClient();
         const toolsUsed: string[] = [];
         let fullResponse = '';
+        let groundingSources: GroundingSource[] = [];
         let currentContents = [...contents];
         let iterations = 0;
         let totalToolCalls = 0;
@@ -182,6 +267,13 @@ export function handleMiliChat(
           const modelParts: Part[] = [];
 
           for await (const chunk of response) {
+            const candidate = chunk.candidates?.[0];
+            if (candidate) {
+              groundingSources = dedupeSources([
+                ...groundingSources,
+                ...extractGroundingSources(candidate),
+              ]);
+            }
             const parts = chunk.candidates?.[0]?.content?.parts || [];
 
             for (const part of parts) {
@@ -237,6 +329,11 @@ export function handleMiliChat(
                 logSecurityEvent('tool_injection_detected', { tool: fc.name, userId: context.userId });
               }
 
+              const visualizations = extractVisualizations(result);
+              if (visualizations.length > 0) {
+                controller.enqueue(sseEvent({ type: 'visualization', visualizations }));
+              }
+
               controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
               return { id: fc.id, name: fc.name, response: result as Record<string, unknown> };
             }),
@@ -269,11 +366,19 @@ export function handleMiliChat(
               },
             });
             for await (const chunk of finalResponse) {
+              const candidate = chunk.candidates?.[0];
+              if (candidate) {
+                groundingSources = dedupeSources([
+                  ...groundingSources,
+                  ...extractGroundingSources(candidate),
+                ]);
+              }
               const parts = chunk.candidates?.[0]?.content?.parts || [];
               for (const part of parts) {
                 if (part.text) {
-                  fullResponse += part.text;
-                  controller.enqueue(sseEvent({ type: 'text', content: part.text }));
+                  const safeText = filterResponseContent(part.text);
+                  fullResponse += safeText;
+                  controller.enqueue(sseEvent({ type: 'text', content: safeText }));
                 }
               }
             }
@@ -287,6 +392,10 @@ export function handleMiliChat(
           const fallback = "I pulled some data but couldn't put together a response. Could you rephrase your question? I'll take another crack at it.";
           fullResponse = fallback;
           controller.enqueue(sseEvent({ type: 'text', content: fallback }));
+        }
+
+        if (groundingSources.length > 0) {
+          controller.enqueue(sseEvent({ type: 'sources', sources: groundingSources }));
         }
 
         // Log the query

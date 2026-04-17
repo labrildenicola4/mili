@@ -14,7 +14,7 @@ import { getSituationalSplits, getEloRatings, predictMatchup, detectTrends } fro
 import { checkGlobalBudget } from './security';
 import { oddsCache, toolResultCache, buildOddsCacheKey, getTTLForTool } from './cache';
 import { generateDayBriefings, generateSingleBriefing } from './briefings';
-import { getPredictionRecord } from './predictions';
+import { getPredictionRecord, logPrediction, gradePredictions } from './predictions';
 import { getAggregatedOddsForDay } from './odds-aggregator';
 import { generateDailyDigest, getMultiSportDigest } from './daily-digest';
 import { compareTeams, simulateSeason } from './comparison';
@@ -32,8 +32,20 @@ import {
 import { simulateMLBGameFromStats } from './metrics/mlb';
 import {
   fetchStatcastLeaders, fetchPlayerExpectedStats, fetchPlayerPercentiles,
-  fetchSprintSpeed, fetchPitchArsenal,
+  fetchSprintSpeed, fetchPlayerSprintSpeed, fetchPitchArsenal,
 } from './statcast';
+import { logValueEdge, gradeValueEdges, getValueRecord } from './value/scanner';
+import { extractComparisonTarget, normalizeSeasonInput, buildPlayerSearchTerms } from './comparison-targets';
+import { fetchNBAPlayerSeason, fetchNBAPlayerShotProfile, getNBAStatLeaders } from './nba-player-stats';
+import { fetchLeagueXG, fetchLeaguePlayers, fetchPlayerXG, fetchMatchXG, fetchMatchXGByFixture } from './understat';
+import { getTeamDashboard } from './team-dashboard';
+import {
+  normalizeSoccerFixtureRecord,
+  normalizeSoccerFixtureRecords,
+  soccerCompetitionCode,
+  soccerCompetitionIdFromCode,
+} from './soccer-support';
+import { getSoccerTeamProcessProfile } from './soccer-process';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
@@ -52,6 +64,108 @@ const SPORT_TYPE_MAP: Record<string, string> = {
 
 function todayET(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+function dateOffsetISO(days: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+const TRACKED_PERFORMANCE_SPORTS = ['nba', 'nfl', 'mlb', 'ncaab', 'cfb', 'nhl'] as const;
+
+async function findTrackableGame(
+  supabase: SupabaseClient,
+  sport: string,
+  homeTeam: string,
+  awayTeam: string,
+): Promise<{ gameId: string; gameDate: string; homeTeam: string; awayTeam: string } | null> {
+  const sportType = SPORT_TYPE_MAP[sport];
+  if (!sportType) return null;
+
+  const { data: games } = await supabase
+    .from('espn_games_cache')
+    .select('espn_game_id, game_date, home_team_name, away_team_name, status')
+    .eq('sport_type', sportType)
+    .gte('game_date', dateOffsetISO(-3))
+    .lte('game_date', dateOffsetISO(14))
+    .order('game_date', { ascending: true })
+    .limit(200);
+
+  if (!games?.length) return null;
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const matches = games.filter((game: any) =>
+    teamsMatch(homeTeam, game.home_team_name) && teamsMatch(awayTeam, game.away_team_name),
+  );
+
+  if (!matches.length) return null;
+
+  // Prefer upcoming/in-progress games, then nearest final if we're late.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const preferred = matches.find((game: any) => game.status !== 'final') || matches[0];
+  if (!preferred?.espn_game_id || !preferred?.game_date) return null;
+
+  return {
+    gameId: String(preferred.espn_game_id),
+    gameDate: preferred.game_date,
+    homeTeam: preferred.home_team_name,
+    awayTeam: preferred.away_team_name,
+  };
+}
+
+async function trackPredictionIfPossible(
+  supabase: SupabaseClient,
+  sport: string,
+  homeTeam: string,
+  awayTeam: string,
+  prediction: { model?: { homeWinProb?: number; awayWinProb?: number; method?: string } },
+): Promise<void> {
+  const homeWinProb = prediction.model?.homeWinProb;
+  const awayWinProb = prediction.model?.awayWinProb;
+  if (homeWinProb == null || awayWinProb == null) return;
+
+  const game = await findTrackableGame(supabase, sport, homeTeam, awayTeam);
+  if (!game) return;
+
+  const predictedWinner = homeWinProb >= awayWinProb ? game.homeTeam : game.awayTeam;
+  const confidence = Math.max(50, Math.min(100, Math.round(Math.max(homeWinProb, awayWinProb))));
+
+  await logPrediction(supabase, {
+    sport,
+    gameId: game.gameId,
+    homeTeam: game.homeTeam,
+    awayTeam: game.awayTeam,
+    gameDate: game.gameDate,
+    predictedWinner,
+    confidence,
+    method: prediction.model?.method || 'ensemble',
+    predictedAt: new Date().toISOString(),
+  });
+}
+
+async function refreshTrackedResults(
+  supabase: SupabaseClient,
+  sport?: string,
+): Promise<void> {
+  const cacheKey = `tracking_refresh:${sport || 'all'}`;
+  if (toolResultCache.get(cacheKey)) return;
+
+  const sports = sport
+    ? TRACKED_PERFORMANCE_SPORTS.filter(sp => sp === sport)
+    : Array.from(TRACKED_PERFORMANCE_SPORTS);
+
+  if (sports.length === 0) return;
+
+  const dates = [0, -1, -2, -3].map(dateOffsetISO);
+  await Promise.all(
+    sports.flatMap(sp => dates.flatMap(date => ([
+      gradePredictions(supabase, sp, date).catch(() => null),
+      gradeValueEdges(supabase, sp, date).catch(() => null),
+    ]))),
+  );
+
+  toolResultCache.set(cacheKey, true, 15 * 60_000);
 }
 
 // ============================================================
@@ -105,6 +219,68 @@ function teamsMatch(name1: string, name2: string): boolean {
   const words1 = n1.split(' ').filter(w => w.length > 3);
   const words2 = n2.split(' ').filter(w => w.length > 3);
   return words1.some(w1 => words2.some(w2 => w1 === w2));
+}
+
+function normalizeMLBQueryText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const NBA_TEAM_HINTS = new Set([
+  'hawks', 'atlanta', 'atl', 'celtics', 'boston', 'bos', 'nets', 'brooklyn', 'bkn',
+  'hornets', 'charlotte', 'cha', 'bulls', 'chicago', 'chi', 'cavaliers', 'cavs', 'cleveland', 'cle',
+  'mavericks', 'mavs', 'dallas', 'dal', 'nuggets', 'denver', 'den', 'pistons', 'detroit', 'det',
+  'warriors', 'golden state', 'gsw', 'rockets', 'houston', 'hou', 'pacers', 'indiana', 'ind',
+  'clippers', 'lac', 'lakers', 'lal', 'grizzlies', 'memphis', 'mem', 'heat', 'miami', 'mia',
+  'bucks', 'milwaukee', 'mil', 'timberwolves', 'wolves', 'minnesota', 'min', 'pelicans', 'new orleans', 'nop', 'no',
+  'knicks', 'new york', 'nyk', 'thunder', 'oklahoma city', 'okc', 'magic', 'orlando', 'orl',
+  '76ers', 'sixers', 'philadelphia', 'phi', 'suns', 'phoenix', 'phx', 'blazers', 'trail blazers', 'portland', 'por',
+  'kings', 'sacramento', 'sac', 'spurs', 'san antonio', 'sas', 'raptors', 'toronto', 'tor',
+  'jazz', 'utah', 'uta', 'wizards', 'washington', 'was',
+]);
+
+function isMLBTeamHint(value: string): boolean {
+  const normalized = normalizeMLBQueryText(value);
+  if (!normalized) return false;
+  if (findMLBTeam(normalized)) return true;
+  return ['dbacks', 'd-backs', 'd backs'].map(item => normalizeMLBQueryText(item)).includes(normalized);
+}
+
+function isNBATeamHint(value: string): boolean {
+  const normalized = normalizeMLBQueryText(value);
+  if (!normalized) return false;
+  return NBA_TEAM_HINTS.has(normalized);
+}
+
+function extractMLBComparisonTarget(rawInput: string, explicitSeason?: number): { name: string; season?: number } {
+  return extractComparisonTarget(rawInput, {
+    explicitSeason,
+    noiseWords: ['season', 'seasons', 'stats', 'statcast', 'profile', 'split', 'splits', 'year'],
+    edgeHintMatcher: isMLBTeamHint,
+    playerAliasSport: 'mlb',
+  });
+}
+
+function extractNBAComparisonTarget(rawInput: string, explicitSeason?: number): { name: string; season?: number } {
+  return extractComparisonTarget(rawInput, {
+    explicitSeason,
+    noiseWords: ['season', 'seasons', 'stats', 'stat', 'profile', 'comparison', 'compare', 'splits', 'split', 'year'],
+    edgeHintMatcher: isNBATeamHint,
+    playerAliasSport: 'nba',
+  });
+}
+
+function extractSoccerComparisonTarget(rawInput: string, explicitSeason?: number): { name: string; season?: number } {
+  return extractComparisonTarget(rawInput, {
+    explicitSeason,
+    noiseWords: ['season', 'seasons', 'stats', 'stat', 'profile', 'comparison', 'compare', 'xg', 'xa', 'npxg'],
+    playerAliasSport: 'soccer',
+  });
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -513,7 +689,21 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
     get_nba_games: (args: { date?: string }) => getGames('basketball_nba', args.date),
     get_nba_game_details: (args: { game_id: string }) => getGameDetails('basketball_nba', args.game_id),
     get_nba_standings: () => getStandings('NBA'),
-    get_nba_leaders: () => getStandings('NBA'), // Leaders stored in same cache
+    get_nba_leaders: async () => {
+      const cacheKey = 'nba:leaders';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      try {
+        const result = await getNBAStatLeaders(supabase);
+        toolResultCache.set(cacheKey, result, getTTLForTool('get_nba_leaders'));
+        return result;
+      } catch (error) {
+        return {
+          error: error instanceof Error ? error.message : 'Unable to load NBA stat leaders.',
+        };
+      }
+    },
     get_nba_team_details: async (args: { team_id: string }) => {
       // Get team's recent games + player cache
       const [games, player] = await Promise.all([
@@ -536,7 +726,73 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         players: player.data,
       };
     },
-    get_nba_team_rankings: () => getStandings('NBA'),
+    get_nba_player_stats: async (args: { player_name: string; season?: number }) => {
+      const target = extractNBAComparisonTarget(args.player_name, normalizeSeasonInput(args.season));
+      const cacheKey = `nba:player:${target.name}:${target.season || 'current'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await fetchNBAPlayerSeason(supabase, target.name, target.season);
+      if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+    get_nba_player_shot_profile: async (args: { player_name: string; season?: number }) => {
+      const target = extractNBAComparisonTarget(args.player_name, normalizeSeasonInput(args.season));
+      const cacheKey = `nba:shot-profile:${target.name}:${target.season || 'current'}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await fetchNBAPlayerShotProfile(supabase, target.name, target.season);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+    get_nba_team_rankings: async () => {
+      const cacheKey = 'nba:team-rankings';
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getNBALeagueAdvancedStats } = await import('./metrics/nba');
+      const result = await getNBALeagueAdvancedStats(supabase);
+      if ('error' in result) return result;
+
+      const payload = {
+        season: new Date().getMonth() + 1 >= 8 ? new Date().getFullYear() : new Date().getFullYear() - 1,
+        source: 'espn_games_cache',
+        methodology: 'Teams are ranked by net rating, with offensive and defensive rating, pace, margin, and Pythagorean luck included for context.',
+        leagueAverages: result.leagueAverages,
+        rankings: result.teams.map((team, index) => ({
+          rank: index + 1,
+          ...team,
+        })),
+      };
+
+      toolResultCache.set(cacheKey, payload, getTTLForTool('get_nba_team_rankings'));
+      return payload;
+    },
+    compare_nba_players: async (args: { player_1: string; player_2: string; season_1?: number; season_2?: number }) => {
+      const firstTarget = extractNBAComparisonTarget(args.player_1, normalizeSeasonInput(args.season_1));
+      const secondTarget = extractNBAComparisonTarget(args.player_2, normalizeSeasonInput(args.season_2));
+      const firstSeason = firstTarget.season;
+      const secondSeason = secondTarget.season;
+
+      const [firstLookup, secondLookup] = await Promise.all([
+        fetchNBAPlayerSeason(supabase, firstTarget.name, firstSeason),
+        fetchNBAPlayerSeason(supabase, secondTarget.name, secondSeason),
+      ]);
+
+      if (firstLookup.error) return { error: `${firstTarget.name}: ${firstLookup.error}` };
+      if (secondLookup.error) return { error: `${secondTarget.name}: ${secondLookup.error}` };
+
+      const { analyzeNBAPlayerComparison } = await import('./nba-comparison');
+      return analyzeNBAPlayerComparison({
+        firstRequested: firstTarget.name,
+        secondRequested: secondTarget.name,
+        firstLookup,
+        secondLookup,
+        firstSeason: firstSeason ?? null,
+        secondSeason: secondSeason ?? null,
+      });
+    },
 
     // ==================== NFL ====================
     get_nfl_games: (args: { date?: string }) => getGames('football_nfl', args.date),
@@ -611,12 +867,12 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
           let homeGP = 0, awayGP = 0;
           for (const div of standings.divisions) {
             for (const t of div.teams || []) {
-              if (t.name === home.name) {
+              if (t.id === home.id || t.abbreviation === home.abbreviation || t.name === home.name) {
                 homeGP = (t.wins || 0) + (t.losses || 0);
                 homeRPG = homeGP > 0 ? (t.runsScored || 0) / homeGP : 4.5;
                 homeRAPG = homeGP > 0 ? (t.runsAllowed || 0) / homeGP : 4.5;
               }
-              if (t.name === away.name) {
+              if (t.id === away.id || t.abbreviation === away.abbreviation || t.name === away.name) {
                 awayGP = (t.wins || 0) + (t.losses || 0);
                 awayRPG = awayGP > 0 ? (t.runsScored || 0) / awayGP : 4.5;
                 awayRAPG = awayGP > 0 ? (t.runsAllowed || 0) / awayGP : 4.5;
@@ -645,6 +901,26 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       const type = (args.type === 'pitcher' ? 'pitcher' : 'batter') as 'batter' | 'pitcher';
       return fetchPlayerExpectedStats(args.player_name, type);
     },
+    get_mlb_hitter_contact_profile: async (args: { player_name: string }) => {
+      const playerLookup = await fetchMLBPlayerWithStats(args.player_name, 'hitting');
+      if (playerLookup.error) return playerLookup;
+
+      const resolvedName = playerLookup?.player?.name || args.player_name;
+      const [expectedStats, percentiles, sprintSpeed] = await Promise.all([
+        fetchPlayerExpectedStats(resolvedName, 'batter'),
+        fetchPlayerPercentiles(resolvedName, 'batter'),
+        fetchPlayerSprintSpeed(resolvedName),
+      ]);
+
+      const { analyzeMLBHitterProfile } = await import('./mlb-intelligence');
+      return analyzeMLBHitterProfile({
+        requestedName: args.player_name,
+        playerLookup,
+        expectedStats,
+        percentiles,
+        sprintSpeed,
+      });
+    },
     get_mlb_percentiles: async (args: { player_name: string; type?: string }) => {
       const type = (args.type === 'pitcher' ? 'pitcher' : 'batter') as 'batter' | 'pitcher';
       return fetchPlayerPercentiles(args.player_name, type);
@@ -654,6 +930,65 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
     },
     get_mlb_pitch_arsenal: async (args: { pitcher_name: string }) => {
       return fetchPitchArsenal(args.pitcher_name);
+    },
+    get_mlb_pitcher_profile: async (args: { pitcher_name: string }) => {
+      const playerLookup = await fetchMLBPlayerWithStats(args.pitcher_name, 'pitching');
+      if (playerLookup.error) return playerLookup;
+
+      const resolvedName = playerLookup?.player?.name || args.pitcher_name;
+      const [expectedStats, percentiles, arsenal] = await Promise.all([
+        fetchPlayerExpectedStats(resolvedName, 'pitcher'),
+        fetchPlayerPercentiles(resolvedName, 'pitcher'),
+        fetchPitchArsenal(resolvedName),
+      ]);
+
+      const { analyzeMLBPitcherProfile } = await import('./mlb-intelligence');
+      return analyzeMLBPitcherProfile({
+        requestedName: args.pitcher_name,
+        playerLookup,
+        expectedStats,
+        percentiles,
+        arsenal,
+      });
+    },
+    compare_mlb_players: async (args: { player_1: string; player_2: string; group?: string; season_1?: number; season_2?: number }) => {
+      const group = (args.group === 'pitching' ? 'pitching' : 'hitting') as 'hitting' | 'pitching';
+      const firstTarget = extractMLBComparisonTarget(args.player_1, normalizeSeasonInput(args.season_1));
+      const secondTarget = extractMLBComparisonTarget(args.player_2, normalizeSeasonInput(args.season_2));
+      const season1 = firstTarget.season;
+      const season2 = secondTarget.season;
+      const [firstLookup, secondLookup] = await Promise.all([
+        fetchMLBPlayerWithStats(firstTarget.name, group, season1),
+        fetchMLBPlayerWithStats(secondTarget.name, group, season2),
+      ]);
+
+      if (firstLookup.error) return firstLookup;
+      if (secondLookup.error) return secondLookup;
+
+      const firstResolved = firstLookup?.player?.name || firstTarget.name;
+      const secondResolved = secondLookup?.player?.name || secondTarget.name;
+      const expectedType = group === 'pitching' ? 'pitcher' : 'batter';
+      const [firstExpectedStats, secondExpectedStats, firstPercentiles, secondPercentiles] = await Promise.all([
+        fetchPlayerExpectedStats(firstResolved, expectedType, season1),
+        fetchPlayerExpectedStats(secondResolved, expectedType, season2),
+        fetchPlayerPercentiles(firstResolved, expectedType, season1),
+        fetchPlayerPercentiles(secondResolved, expectedType, season2),
+      ]);
+
+      const { analyzeMLBPlayerComparison } = await import('./mlb-comparison');
+      return analyzeMLBPlayerComparison({
+        firstRequested: firstTarget.name,
+        secondRequested: secondTarget.name,
+        group,
+        firstLookup,
+        secondLookup,
+        firstExpectedStats,
+        secondExpectedStats,
+        firstPercentiles,
+        secondPercentiles,
+        firstSeason: season1 ?? null,
+        secondSeason: season2 ?? null,
+      });
     },
 
     // ==================== College Basketball ====================
@@ -672,15 +1007,15 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       let q = supabase
         .from('fixtures_cache')
         .select('*')
-        .eq('fixture_date', args.date)
+        .eq('match_date', args.date)
         .order('kickoff', { ascending: true });
-      if (args.league_id) q = q.eq('league_id', args.league_id);
+      if (args.league_id) q = q.eq('league_code', soccerCompetitionCode(args.league_id) || String(args.league_id));
       const { data, error } = await q;
       if (error) {
         // Fallback to espn_games_cache if fixtures_cache doesn't have soccer
         return { error: error.message, hint: 'Soccer fixture data may not be available for this date.' };
       }
-      return data;
+      return normalizeSoccerFixtureRecords(data || []);
     },
     get_soccer_match_details: async (args: { fixture_id: number }) => {
       const { data, error } = await supabase
@@ -689,7 +1024,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .eq('id', args.fixture_id)
         .single();
       if (error) return { error: error.message };
-      return data;
+      return normalizeSoccerFixtureRecord(data);
     },
     get_soccer_match_intelligence: async (args: { fixture_id: number }) => {
       const { data, error } = await supabase
@@ -700,7 +1035,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (error) return { error: error.message };
 
       const { analyzeSoccerMatch } = await import('./soccer-intelligence');
-      return analyzeSoccerMatch(data);
+      return analyzeSoccerMatch(normalizeSoccerFixtureRecord(data));
     },
     get_soccer_match_style_profile: async (args: { fixture_id: number }) => {
       const { data, error } = await supabase
@@ -711,7 +1046,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (error) return { error: error.message };
 
       const { analyzeSoccerStyleProfile } = await import('./soccer-intelligence');
-      return analyzeSoccerStyleProfile(data);
+      return analyzeSoccerStyleProfile(normalizeSoccerFixtureRecord(data));
     },
     get_soccer_standings: async (args: { league_id: number }) => {
       const { data, error } = await supabase
@@ -739,9 +1074,9 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .from('fixtures_cache')
         .select('*')
         .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
-        .order('fixture_date', { ascending: false })
+        .order('match_date', { ascending: false })
         .limit(10);
-      return data;
+      return normalizeSoccerFixtureRecords(data || []);
     },
     get_soccer_team_style_profile: async (args: { team_id: number; sample_size?: number }) => {
       const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
@@ -749,12 +1084,12 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .from('fixtures_cache')
         .select('*')
         .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
-        .order('fixture_date', { ascending: false })
+        .order('match_date', { ascending: false })
         .limit(requestedSample * 4);
       if (error) return { error: error.message };
 
       const { analyzeSoccerTeamStyle } = await import('./soccer-intelligence');
-      return analyzeSoccerTeamStyle(data || [], args.team_id, requestedSample);
+      return analyzeSoccerTeamStyle(normalizeSoccerFixtureRecords(data || []), args.team_id, requestedSample);
     },
     compare_soccer_team_styles: async (args: { first_team_id: number; second_team_id: number; sample_size?: number }) => {
       const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
@@ -762,28 +1097,30 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .from('fixtures_cache')
         .select('*')
         .or(`home_team_id.eq.${args.first_team_id},away_team_id.eq.${args.first_team_id},home_team_id.eq.${args.second_team_id},away_team_id.eq.${args.second_team_id}`)
-        .order('fixture_date', { ascending: false })
+        .order('match_date', { ascending: false })
         .limit(requestedSample * 8);
       if (error) return { error: error.message };
 
+      const normalizedFixtures = normalizeSoccerFixtureRecords(data || []);
       const { analyzeSoccerTeamStyle, compareSoccerTeamStyles } = await import('./soccer-intelligence');
-      const first = analyzeSoccerTeamStyle(data || [], args.first_team_id, requestedSample);
+      const first = analyzeSoccerTeamStyle(normalizedFixtures, args.first_team_id, requestedSample);
       if ('error' in first) return first;
-      const second = analyzeSoccerTeamStyle(data || [], args.second_team_id, requestedSample);
+      const second = analyzeSoccerTeamStyle(normalizedFixtures, args.second_team_id, requestedSample);
       if ('error' in second) return second;
       return compareSoccerTeamStyles(first, second);
     },
     get_soccer_matchup_intelligence: async (args: { fixture_id: number; sample_size?: number }) => {
       const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
-      const { data: fixture, error: fixtureError } = await supabase
+      const { data: fixtureRaw, error: fixtureError } = await supabase
         .from('fixtures_cache')
         .select('*')
         .eq('id', args.fixture_id)
         .single();
       if (fixtureError) return { error: fixtureError.message };
+      const fixture = normalizeSoccerFixtureRecord(fixtureRaw);
 
-      const homeTeamId = fixture?.home_team_id;
-      const awayTeamId = fixture?.away_team_id;
+      const homeTeamId = fixture.home_team_id;
+      const awayTeamId = fixture.away_team_id;
       if (!homeTeamId || !awayTeamId) {
         return { error: 'Fixture is missing home/away team IDs.' };
       }
@@ -792,25 +1129,172 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         .from('fixtures_cache')
         .select('*')
         .or(`home_team_id.eq.${homeTeamId},away_team_id.eq.${homeTeamId},home_team_id.eq.${awayTeamId},away_team_id.eq.${awayTeamId}`)
-        .order('fixture_date', { ascending: false })
+        .in('status', ['FT', 'AET', 'PEN'])
+        .order('match_date', { ascending: false })
         .limit(requestedSample * 8);
       if (teamFixturesError) return { error: teamFixturesError.message };
+      const normalizedFixtures = normalizeSoccerFixtureRecords(teamFixtures || []);
 
       const { analyzeSoccerTeamStyle, analyzeSoccerMatchup } = await import('./soccer-intelligence');
-      const home = analyzeSoccerTeamStyle(teamFixtures || [], homeTeamId, requestedSample);
+      const home = analyzeSoccerTeamStyle(normalizedFixtures, homeTeamId, requestedSample);
       if ('error' in home) return home;
-      const away = analyzeSoccerTeamStyle(teamFixtures || [], awayTeamId, requestedSample);
+      const away = analyzeSoccerTeamStyle(normalizedFixtures, awayTeamId, requestedSample);
       if ('error' in away) return away;
 
       let simulation = null;
-      const leagueCode = fixture?.league_code || (fixture?.league_id != null ? String(fixture.league_id) : null);
-      if (leagueCode && fixture?.home_team_name && fixture?.away_team_name) {
+      const leagueCode = fixture.league_code || (fixture.league_id != null ? soccerCompetitionCode(fixture.league_id) || String(fixture.league_id) : null);
+      if (leagueCode && fixture.home_team_name && fixture.away_team_name) {
         const { simulateSoccerMatch } = await import('./metrics/soccer');
         const simResult = await simulateSoccerMatch(supabase, fixture.home_team_name, fixture.away_team_name, String(leagueCode));
         if (!('error' in simResult)) simulation = simResult;
       }
 
       return analyzeSoccerMatchup(fixture, home, away, simulation);
+    },
+    get_soccer_progressive_passing_profile: async (args: {
+      player_name: string;
+      team_id: number;
+      competition_id?: number;
+      sample_size?: number;
+      start_zone?: 'defensive_third' | 'middle_third' | 'attacking_third' | 'any';
+    }) => {
+      const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
+      let q = supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .in('status', ['FT', 'AET', 'PEN'])
+        .order('match_date', { ascending: false })
+        .limit(requestedSample * 4);
+      if (args.competition_id) q = q.eq('league_code', soccerCompetitionCode(args.competition_id) || String(args.competition_id));
+      const { data, error } = await q;
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerProgressivePassingProfile } = await import('./soccer-events/intelligence');
+      return analyzeSoccerProgressivePassingProfile({
+        fixtures: normalizeSoccerFixtureRecords(data || []),
+        teamId: args.team_id,
+        playerName: args.player_name,
+        competitionId: args.competition_id,
+        sampleSize: requestedSample,
+        startZone: args.start_zone || 'any',
+      });
+    },
+    get_soccer_team_spatial_profile: async (args: {
+      team_id: number;
+      competition_id?: number;
+      sample_size?: number;
+    }) => {
+      const requestedSample = Math.min(Math.max(args.sample_size ?? 6, 3), 12);
+      let q = supabase
+        .from('fixtures_cache')
+        .select('*')
+        .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
+        .in('status', ['FT', 'AET', 'PEN'])
+        .order('match_date', { ascending: false })
+        .limit(requestedSample * 4);
+      if (args.competition_id) q = q.eq('league_code', soccerCompetitionCode(args.competition_id) || String(args.competition_id));
+      const { data, error } = await q;
+      if (error) return { error: error.message };
+
+      const { analyzeSoccerTeamSpatialProfile } = await import('./soccer-events/intelligence');
+      return analyzeSoccerTeamSpatialProfile({
+        fixtures: normalizeSoccerFixtureRecords(data || []),
+        teamId: args.team_id,
+        competitionId: args.competition_id,
+        sampleSize: requestedSample,
+      });
+    },
+
+    // ==================== Soccer xG (Understat) ====================
+    get_soccer_xg_table: async (args: { league: string; season?: number }) => {
+      const season = normalizeSeasonInput(args.season);
+      return fetchLeagueXG(args.league, season ? String(season) : undefined);
+    },
+    get_soccer_player_xg: async (args: { player_name: string; league?: string; season?: number }) => {
+      const season = normalizeSeasonInput(args.season);
+      return fetchPlayerXG(args.player_name, args.league, season ? String(season) : undefined);
+    },
+    compare_soccer_players: async (args: {
+      player_1: string;
+      player_2: string;
+      season_1?: number;
+      season_2?: number;
+      league_1?: string;
+      league_2?: string;
+    }) => {
+      const firstTarget = extractSoccerComparisonTarget(args.player_1, normalizeSeasonInput(args.season_1));
+      const secondTarget = extractSoccerComparisonTarget(args.player_2, normalizeSeasonInput(args.season_2));
+      const firstSeason = firstTarget.season;
+      const secondSeason = secondTarget.season;
+      const [firstProfile, secondProfile] = await Promise.all([
+        fetchPlayerXG(firstTarget.name, args.league_1, firstSeason ? String(firstSeason) : undefined),
+        fetchPlayerXG(secondTarget.name, args.league_2, secondSeason ? String(secondSeason) : undefined),
+      ]);
+
+      if (firstProfile.error) {
+        return { error: `${firstTarget.name}: ${firstProfile.error}` };
+      }
+      if (secondProfile.error) {
+        return { error: `${secondTarget.name}: ${secondProfile.error}` };
+      }
+
+      const { analyzeSoccerPlayerComparison } = await import('./soccer-player-comparison');
+      return analyzeSoccerPlayerComparison({
+        firstRequested: firstTarget.name,
+        secondRequested: secondTarget.name,
+        firstProfile,
+        secondProfile,
+        firstSeason: firstSeason ?? null,
+        secondSeason: secondSeason ?? null,
+      });
+    },
+    get_soccer_xg_leaders: async (args: { league: string; season?: number; sort_by?: string }) => {
+      const season = normalizeSeasonInput(args.season);
+      return fetchLeaguePlayers(args.league, season ? String(season) : undefined, args.sort_by);
+    },
+    get_soccer_team_process_profile: async (args: {
+      team: string;
+      league?: string;
+      season?: number;
+      competition_id?: number;
+      team_id?: number;
+    }) => {
+      const season = normalizeSeasonInput(args.season);
+      return getSoccerTeamProcessProfile(supabase, {
+        team: args.team,
+        league: args.league,
+        season,
+        competition_id: args.competition_id,
+        team_id: args.team_id,
+      });
+    },
+    get_soccer_match_xg: async (args: { fixture_id?: number; match_id?: number }) => {
+      if (args.fixture_id != null) {
+        const { data: fixture, error } = await supabase
+          .from('fixtures_cache')
+          .select('id, league_code, match_date, status, home_team_name, away_team_name')
+          .eq('id', args.fixture_id)
+          .single();
+        if (error) return { error: error.message };
+        if (!fixture) return { error: `Fixture ${args.fixture_id} not found.` };
+        if (!['FT', 'AET', 'PEN', 'FINAL'].includes(String(fixture.status || '').toUpperCase())) {
+          return { error: `xG data is only available after a match is completed. Fixture ${args.fixture_id} is currently ${fixture.status || 'not final'}.` };
+        }
+
+        return fetchMatchXGByFixture({
+          league_id: soccerCompetitionIdFromCode(fixture.league_code),
+          fixture_date: fixture.match_date,
+          home_team_name: fixture.home_team_name,
+          away_team_name: fixture.away_team_name,
+        });
+      }
+
+      if (args.match_id != null) {
+        return fetchMatchXG(args.match_id);
+      }
+
+      return { error: 'Provide either fixture_id or match_id.' };
     },
 
     // ==================== Odds (Polymarket live, budget-protected + cached) ====================
@@ -827,7 +1311,8 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         const awayTeam = game.away_team_name;
         const homeAbbrev = game.home_team_abbrev || '';
         const awayAbbrev = game.away_team_abbrev || '';
-        const gameDate = game.game_date || game.fixture_date;
+        const gameDate = game.game_date || game.match_date || game.fixture_date;
+        const soccerLeagueId = game.league_id ?? soccerCompetitionIdFromCode(game.league_code);
 
         // Check cache first
         const cacheKey = buildOddsCacheKey(args.sport, homeTeam, awayTeam, gameDate);
@@ -840,7 +1325,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         }
 
         const result = args.sport === 'soccer'
-          ? await fetchSoccerOdds(game.league_id, homeTeam, awayTeam, gameDate)
+          ? (soccerLeagueId != null ? await fetchSoccerOdds(soccerLeagueId, homeTeam, awayTeam, gameDate) : null)
           : await fetchPolymarketOdds(args.sport, homeTeam, awayTeam, homeAbbrev, awayAbbrev, gameDate);
 
         if (result) oddsCache.set(cacheKey, result);
@@ -921,12 +1406,24 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
     // ==================== Search ====================
     search_players: async (args: { query: string; sport?: string }) => {
+      const sportType = args.sport ? SPORT_TYPE_MAP[args.sport] || args.sport : null;
+      const aliasSport = args.sport === 'nba' || sportType === 'basketball_nba'
+        ? 'nba'
+        : args.sport === 'mlb' || sportType === 'baseball'
+          ? 'mlb'
+          : args.sport === 'soccer'
+            ? 'soccer'
+            : undefined;
+      const searchTerms = buildPlayerSearchTerms(args.query, aliasSport).slice(0, 4);
+
       let q = supabase
         .from('player_cache')
         .select('*')
-        .ilike('player_name', `%${args.query}%`)
         .limit(10);
-      if (args.sport) q = q.eq('sport', SPORT_TYPE_MAP[args.sport] || args.sport);
+      if (sportType) q = q.eq('sport', sportType);
+      q = searchTerms.length > 0
+        ? q.or(searchTerms.map(term => `player_name.ilike.%${term}%`).join(','))
+        : q.ilike('player_name', `%${args.query}%`);
       const { data, error } = await q;
       if (error) return { error: error.message };
       return data;
@@ -1136,6 +1633,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
     // ==================== Predictions ====================
     get_prediction_record: async (args: { sport?: string }) => {
+      await refreshTrackedResults(supabase, args.sport);
       return getPredictionRecord(supabase, args.sport);
     },
 
@@ -1171,6 +1669,16 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
       const result = await compareTeams(supabase, args.sport, args.team_1, args.team_2);
       if (!result.error) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
+
+    get_team_dashboard: async (args: { sport: string; team: string; team_id?: number; competition_id?: number; sample_size?: number }) => {
+      const cacheKey = `team-dashboard:${args.sport}:${args.team}:${args.team_id || ''}:${args.competition_id || ''}:${args.sample_size || ''}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const result = await getTeamDashboard(supabase, args);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 10 * 60_000);
       return result;
     },
 
@@ -1300,6 +1808,10 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
           result = await getMLBAdvancedStats(supabase, args.team);
           break;
         }
+        case 'soccer': {
+          result = await getSoccerTeamProcessProfile(supabase, { team: args.team });
+          break;
+        }
         case 'nhl': {
           const { getNHLAdvancedStats } = await import('./metrics/hockey');
           result = await getNHLAdvancedStats(supabase, args.team);
@@ -1335,7 +1847,52 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
     find_value_opportunities: async (args: { sport: string }) => {
       const { scanForValue } = await import('./odds-engine');
-      return await scanForValue(supabase, args.sport);
+      const result = await scanForValue(supabase, args.sport);
+      if (!('error' in result)) {
+        await Promise.all(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          result.opportunities.map(async (opportunity: any) => {
+            if (!opportunity.gameId || !opportunity.gameDate || opportunity.valueSide === 'none') return;
+            const ev = opportunity.valueSide === 'home'
+              ? opportunity.homeEV
+              : opportunity.awayEV;
+            const kelly = opportunity.valueSide === 'home'
+              ? opportunity.homeKelly
+              : opportunity.awayKelly;
+            const bestLine = opportunity.valueSide === 'home'
+              ? opportunity.bestLine?.home
+              : opportunity.bestLine?.away;
+            const edge = opportunity.valueSide === 'home'
+              ? opportunity.comparison.homeEdge
+              : opportunity.comparison.awayEdge;
+            const marketProb = opportunity.valueSide === 'home'
+              ? opportunity.market.homeWinProb
+              : opportunity.market.awayWinProb;
+            const modelProb = opportunity.valueSide === 'home'
+              ? opportunity.model.homeWinProb
+              : opportunity.model.awayWinProb;
+
+            if (!ev || !kelly || !bestLine) return;
+
+            await logValueEdge(supabase, {
+              sport: args.sport,
+              gameId: opportunity.gameId,
+              homeTeam: opportunity.homeTeam,
+              awayTeam: opportunity.awayTeam,
+              gameDate: opportunity.gameDate,
+              valueSide: opportunity.valueSide,
+              modelProb,
+              marketProb,
+              edge,
+              ev: ev.evPercent,
+              bestOdds: bestLine.odds,
+              kellyFraction: kelly.fullKelly * 100,
+              timestamp: new Date().toISOString(),
+            });
+          }),
+        );
+      }
+      return result;
     },
 
     get_model_probability: async (args: { sport: string; home_team: string; away_team: string }) => {
@@ -1358,12 +1915,15 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
 
       const { predictGame } = await import('./model');
       const result = await predictGame(supabase, args.sport, args.home_team, args.away_team, marketHomeProb);
-      if (!('error' in result)) toolResultCache.set(cacheKey, result, 5 * 60_000);
+      if (!('error' in result)) {
+        toolResultCache.set(cacheKey, result, 5 * 60_000);
+        await trackPredictionIfPossible(supabase, args.sport, args.home_team, args.away_team, result);
+      }
       return result;
     },
 
     get_prediction_calibration: async (args: { sport?: string }) => {
-      const { getPredictionRecord } = await import('./predictions');
+      await refreshTrackedResults(supabase, args.sport);
       return await getPredictionRecord(supabase, args.sport);
     },
 
@@ -1440,7 +2000,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       const cached = toolResultCache.get(cacheKey);
       if (cached) return cached;
 
-      const { getValueRecord } = await import('./value/scanner');
+      await refreshTrackedResults(supabase, args.sport);
       const result = await getValueRecord(supabase, args.sport);
       if (!('error' in result)) toolResultCache.set(cacheKey, result, 30 * 60_000);
       return result;
@@ -1452,9 +2012,10 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       if (cached) return cached;
 
       // Combine prediction record + value record + calibration
+      await refreshTrackedResults(supabase, args.sport);
       const [predRecord, valRecord] = await Promise.all([
         getPredictionRecord(supabase, args.sport),
-        import('./value/scanner').then(m => m.getValueRecord(supabase, args.sport)),
+        getValueRecord(supabase, args.sport),
       ]);
 
       const result = {
@@ -1475,7 +2036,7 @@ function buildPerformanceSummary(predRecord: any, valRecord: any): string {
 
   if (predRecord && !('error' in predRecord)) {
     const acc = predRecord.overall?.accuracy;
-    const brier = predRecord.overall?.brierScore;
+    const brier = predRecord.calibration?.brierScore;
     if (acc != null) parts.push(`Prediction accuracy: ${acc}%`);
     if (brier != null) parts.push(`Brier score: ${brier} (${brier < 0.2 ? 'excellent' : brier < 0.25 ? 'good' : 'needs work'})`);
     if (predRecord.overall?.total) parts.push(`Total predictions: ${predRecord.overall.total}`);

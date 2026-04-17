@@ -14,7 +14,9 @@ export { useSubscription } from './hooks/use-subscription';
 // Types (safe — no runtime code)
 export type {
   ChatMessage,
+  ChatVisualization,
   ChatUsage,
+  GroundingSource,
   StreamChunk,
   MiliTheme,
   MiliConfig,

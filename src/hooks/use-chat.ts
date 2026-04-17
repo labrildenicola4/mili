@@ -1,25 +1,49 @@
 'use client';
 
 import { useState, useCallback, useRef } from 'react';
-import type { ChatMessage, StreamChunk } from '../types';
+import type { ChatMessage, ChatVisualization, GroundingSource, StreamChunk } from '../types';
 
 interface UseChatOptions {
   apiEndpoint: string;  // e.g. '/api/mili/chat'
+  mode?: 'debate';
+  historyLimit?: number;
 }
 
 interface UseChatReturn {
   messages: ChatMessage[];
   isStreaming: boolean;
-  activeTools: Array<{ name: string; displayName: string }>;
+  activeTools: Array<{ name: string; displayName: string; done: boolean }>;
   error: string | null;
   sendMessage: (text: string) => Promise<void>;
   clearMessages: () => void;
 }
 
-export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
+const ASSISTANT_FALLBACK_MESSAGE = "Hmm, I couldn't generate a response. Try asking again.";
+
+function mergeSources(
+  existing: GroundingSource[] | undefined,
+  incoming: GroundingSource[],
+): GroundingSource[] {
+  const byUri = new Map<string, GroundingSource>();
+  for (const source of existing || []) byUri.set(source.uri, source);
+  for (const source of incoming) byUri.set(source.uri, source);
+  return Array.from(byUri.values());
+}
+
+function mergeVisualizations(
+  existing: ChatVisualization[] | undefined,
+  incoming: ChatVisualization[],
+): ChatVisualization[] {
+  const byId = new Map<string, ChatVisualization>();
+  for (const visualization of existing || []) byId.set(visualization.id, visualization);
+  for (const visualization of incoming) byId.set(visualization.id, visualization);
+  return Array.from(byId.values());
+}
+
+export function useChat({ apiEndpoint, mode, historyLimit = 20 }: UseChatOptions): UseChatReturn {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activeTools, setActiveTools] = useState<Array<{ name: string; displayName: string }>>([]);
+  const [activeTools, setActiveTools] = useState<Array<{ name: string; displayName: string; done: boolean }>>([]);
   const [error, setError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -45,7 +69,8 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text.trim(),
-          history: messages,
+          history: messages.slice(-historyLimit),
+          mode,
         }),
         signal: abortControllerRef.current.signal,
       });
@@ -70,6 +95,18 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
       const reader = response.body!.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let receivedAssistantText = false;
+
+      const replaceEmptyAssistant = () => {
+        setMessages(prev => {
+          const updated = [...prev];
+          const last = updated[updated.length - 1];
+          if (last && last.role === 'assistant' && !last.content.trim()) {
+            updated[updated.length - 1] = { ...last, content: ASSISTANT_FALLBACK_MESSAGE };
+          }
+          return updated;
+        });
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -85,6 +122,7 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
             const data: StreamChunk = JSON.parse(event.slice(6));
             switch (data.type) {
               case 'text':
+                receivedAssistantText = true;
                 setMessages(prev => {
                   const updated = [...prev];
                   const last = updated[updated.length - 1];
@@ -95,16 +133,50 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
                 });
                 break;
               case 'tool_call':
-                setActiveTools(prev => [...prev, { name: data.name, displayName: data.displayName }]);
+                setActiveTools(prev => [...prev, { name: data.name, displayName: data.displayName, done: false }]);
                 break;
               case 'tool_result':
-                setActiveTools(prev => prev.filter(t => t.name !== data.name));
+                setActiveTools(prev =>
+                  prev.map(t => t.name === data.name && !t.done ? { ...t, done: true } : t)
+                );
                 break;
               case 'done':
                 setIsStreaming(false);
                 setActiveTools([]);
                 break;
+              case 'warning':
+                setError(data.message);
+                break;
+              case 'sources':
+                setMessages(prev => {
+                  const updated = [...prev];
+                  const last = updated[updated.length - 1];
+                  if (last && last.role === 'assistant') {
+                    updated[updated.length - 1] = {
+                      ...last,
+                      sources: mergeSources(last.sources, data.sources),
+                    };
+                  }
+                  return updated;
+                });
+                break;
+              case 'visualization':
+                setMessages(prev => {
+                  const updated = [...prev];
+                  const last = updated[updated.length - 1];
+                  if (last && last.role === 'assistant') {
+                    updated[updated.length - 1] = {
+                      ...last,
+                      visualizations: mergeVisualizations(last.visualizations, data.visualizations),
+                    };
+                  }
+                  return updated;
+                });
+                break;
               case 'error':
+                if (!receivedAssistantText) {
+                  replaceEmptyAssistant();
+                }
                 setError(data.message);
                 setIsStreaming(false);
                 setActiveTools([]);
@@ -118,6 +190,10 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
           } catch { /* skip malformed events */ }
         }
       }
+
+      if (!receivedAssistantText) {
+        replaceEmptyAssistant();
+      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         setMessages(updatedMessages);
@@ -130,7 +206,7 @@ export function useChat({ apiEndpoint }: UseChatOptions): UseChatReturn {
       setActiveTools([]);
       abortControllerRef.current = null;
     }
-  }, [messages, isStreaming, apiEndpoint]);
+  }, [messages, isStreaming, apiEndpoint, mode, historyLimit]);
 
   const clearMessages = useCallback(() => {
     if (abortControllerRef.current) abortControllerRef.current.abort();

@@ -76,9 +76,9 @@ export interface NBAAdvancedStats {
 function estimatePace(ppg: number, oppPpg: number): number {
   // NBA average pace ≈ 99-101 possessions per game
   // Scoring average correlates with pace
-  // Simple regression: pace ≈ 0.44 * (ppg + oppPpg) + 50
+  // Simple regression: pace ≈ 0.44 * ((ppg + oppPpg) / 2) + 50
   const totalScoring = ppg + oppPpg;
-  return Math.round(0.44 * totalScoring + 50);
+  return Math.round(0.22 * totalScoring + 50);
 }
 
 /**
@@ -90,6 +90,20 @@ function calculateRating(points: number, possessions: number): number {
   return Math.round((points / possessions) * 100 * 10) / 10;
 }
 
+function getCurrentNBASeason(): number {
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+  return month >= 8 ? year : year - 1;
+}
+
+function getNBASeasonDateRange(season: number): { start: string; end: string } {
+  return {
+    start: `${season}-08-01`,
+    end: `${season + 1}-07-31`,
+  };
+}
+
 // ============================================================
 // Main function
 // ============================================================
@@ -98,12 +112,16 @@ export async function getNBAAdvancedStats(
   supabase: SupabaseClient,
   teamName: string,
 ): Promise<NBAAdvancedStats | { error: string }> {
+  const { start, end } = getNBASeasonDateRange(getCurrentNBASeason());
+
   // Get all completed games for this team
   const { data: games, error } = await supabase
     .from('espn_games_cache')
     .select('*')
     .eq('sport_type', 'basketball_nba')
     .eq('status', 'final')
+    .gte('game_date', start)
+    .lte('game_date', end)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 
@@ -136,8 +154,8 @@ export async function getNBAAdvancedStats(
   const pace = estimatePace(ppg, oppPpg);
 
   // Offensive/Defensive Rating
-  const offensiveRating = calculateRating(ppg, pace / 100);
-  const defensiveRating = calculateRating(oppPpg, pace / 100);
+  const offensiveRating = calculateRating(ppg, pace);
+  const defensiveRating = calculateRating(oppPpg, pace);
   const netRating = Math.round((offensiveRating - defensiveRating) * 10) / 10;
 
   // Pace classification
@@ -255,12 +273,16 @@ export async function getNBAAdvancedStats(
 export async function getNBALeagueAdvancedStats(
   supabase: SupabaseClient,
 ): Promise<{ teams: NBAAdvancedStats[]; leagueAverages: { ortg: number; drtg: number; pace: number } } | { error: string }> {
+  const { start, end } = getNBASeasonDateRange(getCurrentNBASeason());
+
   // Get all completed NBA games
   const { data: allGames, error } = await supabase
     .from('espn_games_cache')
     .select('home_team_name, away_team_name, home_score, away_score')
     .eq('sport_type', 'basketball_nba')
-    .eq('status', 'final');
+    .eq('status', 'final')
+    .gte('game_date', start)
+    .lte('game_date', end);
 
   if (error) return { error: error.message };
   if (!allGames?.length) return { error: 'No NBA games found.' };
@@ -299,8 +321,8 @@ export async function getNBALeagueAdvancedStats(
     const ppg = mean(data.scores);
     const oppPpg = mean(data.oppScores);
     const pace = estimatePace(ppg, oppPpg);
-    const ortg = calculateRating(ppg, pace / 100);
-    const drtg = calculateRating(oppPpg, pace / 100);
+    const ortg = calculateRating(ppg, pace);
+    const drtg = calculateRating(oppPpg, pace);
 
     const totalPF = data.scores.reduce((s, v) => s + v, 0);
     const totalPA = data.oppScores.reduce((s, v) => s + v, 0);
