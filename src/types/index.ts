@@ -273,7 +273,7 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_player_impact: 'analyzing player impact',
   get_line_movement: 'tracking line movement',
   get_value_record: 'pulling value edge record',
-  get_model_performance: 'loading Moneyball dashboard',
+  get_model_performance: 'loading model performance dashboard',
 };
 
 // Theme interface - Mili accepts this from the host app

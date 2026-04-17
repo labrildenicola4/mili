@@ -987,7 +987,7 @@ const compare_teams: FunctionDeclaration = {
 
 const get_team_dashboard: FunctionDeclaration = {
   name: 'get_team_dashboard',
-  description: 'Build a chart-rich single-team dashboard for NBA, MLB, or soccer. Returns a scouting-style summary, key Moneyball signals, and visualization payloads for profile wheels and supporting bar/pie charts. For soccer, optional competition_id narrows the sample and optional sample_size controls how many recent completed matches are analyzed, and major leagues add league-relative xG/xPTS regression context.',
+  description: 'Build a chart-rich single-team dashboard for NBA, MLB, or soccer. Returns a scouting-style summary, key performance signals, and visualization payloads for profile wheels and supporting bar/pie charts. For soccer, optional competition_id narrows the sample and optional sample_size controls how many recent completed matches are analyzed, and major leagues add league-relative xG/xPTS regression context.',
   parametersJsonSchema: {
     type: 'object',
     properties: {
@@ -1254,7 +1254,7 @@ const get_value_record: FunctionDeclaration = {
 
 const get_model_performance: FunctionDeclaration = {
   name: 'get_model_performance',
-  description: 'Full Moneyball dashboard — combines prediction accuracy, value edge ROI, calibration metrics (Brier score), and recent form. The complete picture of how the model is performing. Use when asked "how accurate are you?" or "what\'s your track record?"',
+  description: 'Full model performance dashboard — combines prediction accuracy, value edge ROI, calibration metrics (Brier score), and recent form. The complete picture of how the model is performing. Use when asked "how accurate are you?" or "what\'s your track record?"',
   parametersJsonSchema: {
     type: 'object',
     properties: {

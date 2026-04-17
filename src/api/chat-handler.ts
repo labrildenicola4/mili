@@ -46,6 +46,90 @@ interface ChatContext {
 
 type MiliMode = 'debate' | undefined;
 
+interface ExecutedToolResult {
+  name: string;
+  response: Record<string, unknown>;
+}
+
+function asTrimmedString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function extractStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+}
+
+function summarizeToolResult(result: ExecutedToolResult): string | null {
+  const response = result.response;
+  const summary = asTrimmedString(response.summary);
+  const verdict = asTrimmedString(response.verdict);
+  const methodology = asTrimmedString(response.methodology);
+  const keySignals = extractStringArray(response.keySignals).slice(0, 3);
+  const warnings = extractStringArray(response.warnings).slice(0, 2);
+  const advantages = Array.isArray(response.advantages)
+    ? response.advantages
+      .map((item) => {
+        const typed = item as Record<string, unknown> | null | undefined;
+        const detail = asTrimmedString(typed?.detail);
+        const winner = asTrimmedString(typed?.winner);
+        if (detail && winner) return `${winner}: ${detail}`;
+        return detail;
+      })
+      .filter((value): value is string => Boolean(value))
+      .slice(0, 3)
+    : [];
+  const hasVisualizations = Array.isArray(response.visualizations) && response.visualizations.length > 0;
+
+  const parts: string[] = [];
+  if (summary) parts.push(summary);
+  else if (verdict) parts.push(verdict);
+
+  if (keySignals.length > 0) {
+    parts.push(`Key signals: ${keySignals.join(' ')}`);
+  } else if (advantages.length > 0) {
+    parts.push(`Key edges: ${advantages.join(' ')}`);
+  }
+
+  if (!summary && !verdict && methodology) {
+    parts.push(methodology);
+  }
+
+  if (warnings.length > 0) {
+    parts.push(`Note: ${warnings.join(' ')}`);
+  }
+
+  if (hasVisualizations) {
+    parts.push('Charts are attached below.');
+  }
+
+  return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
+function synthesizeResponseFromToolResults(results: ExecutedToolResult[]): string | null {
+  const successful = results.filter(result => !asTrimmedString(result.response.error));
+  const prioritized = successful.length > 0 ? successful : results;
+
+  for (const result of prioritized) {
+    const synthesized = summarizeToolResult(result);
+    if (synthesized) return synthesized;
+  }
+
+  const firstError = prioritized
+    .map(result => asTrimmedString(result.response.error))
+    .find(Boolean);
+
+  if (firstError) {
+    return `I found data for the request, but the response assembly failed. The most useful tool result came back with: ${firstError}`;
+  }
+
+  return null;
+}
+
 function getSourceDomain(uri: string): string {
   try {
     return new URL(uri).hostname.replace(/^www\./, '');
@@ -333,6 +417,7 @@ export function handleMiliChat(
         let currentContents = [...contents];
         let iterations = 0;
         let totalToolCalls = 0;
+        const executedToolResults: ExecutedToolResult[] = [];
         const MAX_TOTAL_TOOL_CALLS = 40; // Hard cap on total tool calls per request
         const searchOnly = shouldUseSearchOnly(message);
 
@@ -456,6 +541,13 @@ export function handleMiliChat(
                 logSecurityEvent('tool_injection_detected', { tool: fc.name, userId: context.userId });
               }
 
+              if (result && typeof result === 'object') {
+                executedToolResults.push({
+                  name: fc.name,
+                  response: result as Record<string, unknown>,
+                });
+              }
+
               const visualizations = extractVisualizations(result);
               if (visualizations.length > 0) {
                 controller.enqueue(sseEvent({ type: 'visualization', visualizations }));
@@ -516,7 +608,8 @@ export function handleMiliChat(
 
         // Last resort: if still no text after everything, send a fallback
         if (!fullResponse.trim()) {
-          const fallback = "I pulled some data but couldn't put together a response. Could you rephrase your question? I'll take another crack at it.";
+          const synthesized = synthesizeResponseFromToolResults(executedToolResults);
+          const fallback = synthesized || "I pulled some data but couldn't put together a response. Could you rephrase your question? I'll take another crack at it.";
           fullResponse = fallback;
           controller.enqueue(sseEvent({ type: 'text', content: fallback }));
         }

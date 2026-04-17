@@ -18,7 +18,7 @@ export const CAPABILITY_STARTERS: PromptStarter[] = [
     tag: 'NBA',
     title: 'Shot Profile',
     blurb: "See where Brunson actually gets his offense.",
-    query: "Show me Jalen Brunson's shot profile with charts.",
+    query: 'Show me Jalen Brunson current-season NBA shot profile with charts by zone and efficiency.',
     tone: 'blue',
   },
   {
@@ -72,9 +72,9 @@ export const CAPABILITY_STARTERS: PromptStarter[] = [
   },
   {
     tag: 'Cross-Sport',
-    title: 'Daily Briefing',
-    blurb: 'Get the smartest overview across every league.',
-    query: 'Give me the full daily sports briefing across every sport.',
+    title: 'News',
+    blurb: 'Catch up on the biggest stories across the sports world.',
+    query: 'Give me the biggest sports news right now across the NBA, NFL, MLB, and soccer.',
     tone: 'neutral',
   },
 ];
@@ -120,7 +120,7 @@ export const DEBATE_STARTERS: PromptStarter[] = [
   },
   {
     tag: 'Debate',
-    title: 'Moneyball',
+    title: 'Analytics Debate',
     blurb: 'Start the analytics vs aesthetics baseball fight.',
     query: 'Analytics killed baseball. Nobody steals, nobody bunts, just three true outcomes. It used to be beautiful.',
     tone: 'red',

@@ -86,6 +86,34 @@ function splitLabel(label: string): string[] {
   return [words.slice(0, midpoint).join(' '), words.slice(midpoint).join(' ')];
 }
 
+function toSvgId(value: string): string {
+  return value.replace(/[^a-z0-9_-]+/gi, '-').toLowerCase();
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const normalized = color.trim();
+
+  if (normalized.startsWith('#')) {
+    let hex = normalized.slice(1);
+    if (hex.length === 3) {
+      hex = hex.split('').map(char => char + char).join('');
+    }
+    if (hex.length === 6) {
+      const red = parseInt(hex.slice(0, 2), 16);
+      const green = parseInt(hex.slice(2, 4), 16);
+      const blue = parseInt(hex.slice(4, 6), 16);
+      return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+    }
+  }
+
+  const rgbMatch = normalized.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/i);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+
+  return normalized;
+}
+
 function ChartCard({
   title,
   subtitle,
@@ -511,13 +539,15 @@ function RadarCompareChart({
   }
 
   const maxValue = visualization.maxValue || 100;
-  const width = 420;
-  const height = 380;
-  const cx = 210;
-  const cy = 196;
-  const radius = 138;
-  const ringCount = 4;
+  const width = 460;
+  const height = 430;
+  const cx = 230;
+  const cy = 214;
+  const radius = axes.length >= 8 ? 124 : 132;
+  const ringCount = 5;
   const angleStep = 360 / axes.length;
+  const labelRadius = radius + (axes.length >= 8 ? 44 : 36);
+  const chartId = toSvgId(visualization.id);
 
   const pointFor = (axisIndex: number, value: number | null) => {
     const angle = -90 + (axisIndex * angleStep);
@@ -527,7 +557,7 @@ function RadarCompareChart({
 
   const labelFor = (axisIndex: number) => {
     const angle = -90 + (axisIndex * angleStep);
-    return polarToCartesian(cx, cy, radius + 30, angle);
+    return polarToCartesian(cx, cy, labelRadius, angle);
   };
 
   const polygonPath = (values: Array<number | null>) => values
@@ -539,27 +569,62 @@ function RadarCompareChart({
 
   return (
     <ChartCard title={visualization.title} subtitle={visualization.subtitle} theme={theme} darkMode={darkMode}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '8px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
         {series.map(item => (
-          <div key={item.name} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: theme.textSecondary }}>
-            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: item.color, display: 'inline-block' }} />
+          <div
+            key={item.name}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '12px',
+              color: theme.text,
+              padding: '6px 10px',
+              borderRadius: 999,
+              border: `1px solid ${withAlpha(item.color, darkMode ? 0.35 : 0.24)}`,
+              background: darkMode ? withAlpha(item.color, 0.12) : withAlpha(item.color, 0.08),
+            }}
+          >
+            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: item.color, display: 'inline-block', boxShadow: `0 0 0 3px ${withAlpha(item.color, darkMode ? 0.18 : 0.1)}` }} />
             {item.name}
           </div>
         ))}
       </div>
       <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', overflow: 'visible' }}>
+        <defs>
+          <radialGradient id={`${chartId}-surface`} cx="50%" cy="45%" r="62%">
+            <stop offset="0%" stopColor={darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(74,123,208,0.09)'} />
+            <stop offset="100%" stopColor={darkMode ? 'rgba(74,123,208,0.02)' : 'rgba(74,123,208,0.02)'} />
+          </radialGradient>
+          {series.map((item, index) => (
+            <React.Fragment key={item.name}>
+              <radialGradient id={`${chartId}-fill-${index}`} cx="50%" cy="45%" r="68%">
+                <stop offset="0%" stopColor={withAlpha(item.color, (item.fillOpacity ?? 0.18) + 0.08)} />
+                <stop offset="100%" stopColor={withAlpha(item.color, Math.max((item.fillOpacity ?? 0.18) - 0.08, 0.04))} />
+              </radialGradient>
+              <filter id={`${chartId}-glow-${index}`} x="-40%" y="-40%" width="180%" height="180%">
+                <feDropShadow dx="0" dy="0" stdDeviation="5" floodColor={item.color} floodOpacity={darkMode ? 0.28 : 0.16} />
+              </filter>
+            </React.Fragment>
+          ))}
+        </defs>
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius + 18}
+          fill={`url(#${chartId}-surface)`}
+          stroke={darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'}
+        />
         {Array.from({ length: ringCount }).map((_, index) => {
           const ringRadius = (radius / ringCount) * (index + 1);
-          const points = axes.map((_, axisIndex) => {
-            const point = polarToCartesian(cx, cy, ringRadius, -90 + (axisIndex * angleStep));
-            return `${point.x},${point.y}`;
-          }).join(' ');
           const tickValue = ((index + 1) / ringCount) * maxValue;
           return (
             <g key={index}>
-              <polygon
-                points={points}
-                fill="none"
+              <circle
+                cx={cx}
+                cy={cy}
+                r={ringRadius}
+                fill={darkMode ? `rgba(118, 145, 176, ${0.012 + ((ringCount - index) * 0.01)})` : `rgba(118, 145, 176, ${0.01 + ((ringCount - index) * 0.012)})`}
                 stroke={darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}
                 strokeWidth="1"
               />
@@ -591,9 +656,20 @@ function RadarCompareChart({
                 stroke={darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}
                 strokeWidth="1"
               />
-              <text x={labelPoint.x} y={labelPoint.y} textAnchor={anchor} fontSize="11" fill={theme.textSecondary}>
+              <text
+                x={labelPoint.x}
+                y={labelPoint.y}
+                textAnchor={anchor}
+                fontSize="11"
+                fill={theme.textSecondary}
+                style={{ fontWeight: 500 }}
+              >
                 {lines.map((line, lineIndex) => (
-                  <tspan key={`${axis}-${lineIndex}`} x={labelPoint.x} dy={lineIndex === 0 ? 0 : 13}>
+                  <tspan
+                    key={`${axis}-${lineIndex}`}
+                    x={labelPoint.x}
+                    dy={lineIndex === 0 ? 0 : 13}
+                  >
                     {line}
                   </tspan>
                 ))}
@@ -601,32 +677,46 @@ function RadarCompareChart({
             </g>
           );
         })}
-        {series.map(item => (
+        {series.map((item, seriesIndex) => (
           <g key={item.name}>
             <path
               d={polygonPath(item.values)}
-              fill={item.color}
-              fillOpacity={item.fillOpacity ?? 0.16}
+              fill={`url(#${chartId}-fill-${seriesIndex})`}
               stroke={item.color}
-              strokeWidth="2.5"
+              strokeWidth="3"
+              strokeLinejoin="round"
+              filter={`url(#${chartId}-glow-${seriesIndex})`}
             />
             {item.values.map((value, index) => {
               if (value == null) return null;
               const point = pointFor(index, value);
               return (
-                <circle
-                  key={`${item.name}-${axes[index]}`}
-                  cx={point.x}
-                  cy={point.y}
-                  r="4.5"
-                  fill={item.color}
-                  stroke={darkMode ? 'rgba(18,20,24,0.95)' : '#ffffff'}
-                  strokeWidth="1.5"
-                />
+                <g key={`${item.name}-${axes[index]}`}>
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r="8"
+                    fill={withAlpha(item.color, darkMode ? 0.18 : 0.12)}
+                  />
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r="4.8"
+                    fill={item.color}
+                    stroke={darkMode ? 'rgba(18,20,24,0.95)' : '#ffffff'}
+                    strokeWidth="1.8"
+                  />
+                </g>
               );
             })}
           </g>
         ))}
+        <circle
+          cx={cx}
+          cy={cy}
+          r="5"
+          fill={darkMode ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.12)'}
+        />
       </svg>
       {visualization.footer ? (
         <div style={{ marginTop: '8px', fontSize: '11px', color: theme.textSecondary, textAlign: 'center' }}>

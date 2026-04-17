@@ -775,7 +775,7 @@ function buildSoccerDashboardVisualizations(
     ...(leagueProcess ? [{
       id: `soccer-team-process-${slug}`,
       kind: 'radial_profile',
-      title: 'Soccer Moneyball Profile',
+      title: 'Soccer Process Profile',
       subtitle: `${leagueProcess.league} ${formatSoccerSeasonLabel(leagueProcess.season)} expected-goal and regression context`,
       entity: {
         name: report.team,
