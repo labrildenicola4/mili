@@ -20,6 +20,22 @@ interface UseChatReturn {
 
 const ASSISTANT_FALLBACK_MESSAGE = "Hmm, I couldn't generate a response. Try asking again.";
 
+function upsertAssistantMessage(
+  messages: ChatMessage[],
+  transform: (message: ChatMessage) => ChatMessage,
+): ChatMessage[] {
+  const updated = [...messages];
+  const last = updated[updated.length - 1];
+
+  if (!last || last.role !== 'assistant') {
+    updated.push(transform({ role: 'assistant', content: '' }));
+    return updated;
+  }
+
+  updated[updated.length - 1] = transform(last);
+  return updated;
+}
+
 function mergeSources(
   existing: GroundingSource[] | undefined,
   incoming: GroundingSource[],
@@ -54,10 +70,7 @@ export function useChat({ apiEndpoint, mode, historyLimit = 20 }: UseChatOptions
 
     const userMsg: ChatMessage = { role: 'user', content: text.trim() };
     const updatedMessages = [...messages, userMsg];
-    setMessages(updatedMessages);
-
-    const assistantMsg: ChatMessage = { role: 'assistant', content: '' };
-    setMessages([...updatedMessages, assistantMsg]);
+    setMessages([...updatedMessages, { role: 'assistant', content: '' }]);
     setIsStreaming(true);
     setActiveTools([]);
 
@@ -98,14 +111,11 @@ export function useChat({ apiEndpoint, mode, historyLimit = 20 }: UseChatOptions
       let receivedAssistantText = false;
 
       const replaceEmptyAssistant = () => {
-        setMessages(prev => {
-          const updated = [...prev];
-          const last = updated[updated.length - 1];
-          if (last && last.role === 'assistant' && !last.content.trim()) {
-            updated[updated.length - 1] = { ...last, content: ASSISTANT_FALLBACK_MESSAGE };
-          }
-          return updated;
-        });
+        setMessages(prev => upsertAssistantMessage(prev, last =>
+          !last.content.trim()
+            ? { ...last, content: ASSISTANT_FALLBACK_MESSAGE }
+            : last
+        ));
       };
 
       while (true) {
@@ -123,14 +133,10 @@ export function useChat({ apiEndpoint, mode, historyLimit = 20 }: UseChatOptions
             switch (data.type) {
               case 'text':
                 receivedAssistantText = true;
-                setMessages(prev => {
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (last && last.role === 'assistant') {
-                    updated[updated.length - 1] = { ...last, content: last.content + data.content };
-                  }
-                  return updated;
-                });
+                setMessages(prev => upsertAssistantMessage(prev, last => ({
+                  ...last,
+                  content: last.content + data.content,
+                })));
                 break;
               case 'tool_call':
                 setActiveTools(prev => [...prev, { name: data.name, displayName: data.displayName, done: false }]);
@@ -148,30 +154,16 @@ export function useChat({ apiEndpoint, mode, historyLimit = 20 }: UseChatOptions
                 setError(data.message);
                 break;
               case 'sources':
-                setMessages(prev => {
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (last && last.role === 'assistant') {
-                    updated[updated.length - 1] = {
-                      ...last,
-                      sources: mergeSources(last.sources, data.sources),
-                    };
-                  }
-                  return updated;
-                });
+                setMessages(prev => upsertAssistantMessage(prev, last => ({
+                  ...last,
+                  sources: mergeSources(last.sources, data.sources),
+                })));
                 break;
               case 'visualization':
-                setMessages(prev => {
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (last && last.role === 'assistant') {
-                    updated[updated.length - 1] = {
-                      ...last,
-                      visualizations: mergeVisualizations(last.visualizations, data.visualizations),
-                    };
-                  }
-                  return updated;
-                });
+                setMessages(prev => upsertAssistantMessage(prev, last => ({
+                  ...last,
+                  visualizations: mergeVisualizations(last.visualizations, data.visualizations),
+                })));
                 break;
               case 'error':
                 if (!receivedAssistantText) {
