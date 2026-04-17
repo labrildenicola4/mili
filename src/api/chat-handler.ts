@@ -44,6 +44,8 @@ interface ChatContext {
   }) => Promise<void>;
 }
 
+type MiliMode = 'debate' | undefined;
+
 function getSourceDomain(uri: string): string {
   try {
     return new URL(uri).hostname.replace(/^www\./, '');
@@ -126,6 +128,103 @@ function extractVisualizations(candidate: unknown): ChatVisualization[] {
 
     return false;
   });
+}
+
+function getFunctionToolConfig(mode?: MiliMode) {
+  return {
+    systemInstruction: getSystemPrompt(mode),
+    tools: [
+      { functionDeclarations: TOOL_DECLARATIONS },
+    ],
+  };
+}
+
+function getSearchToolConfig(mode?: MiliMode) {
+  return {
+    systemInstruction: getSystemPrompt(mode),
+    tools: [
+      { googleSearch: {} },
+    ],
+  };
+}
+
+function shouldUseSearchOnly(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return [
+    /\bbreaking news\b/,
+    /\blatest news\b/,
+    /\brumou?r\b/,
+    /\btrade\b/,
+    /\btraded\b/,
+    /\btransfer\b/,
+    /\bsigned\b/,
+    /\bsigning\b/,
+    /\bfired\b/,
+    /\bhired\b/,
+    /\bfavorite to win\b/,
+    /\bfavou?rite to win\b/,
+    /\bodds to win\b/,
+    /\btitle odds\b/,
+    /\bchampionship odds\b/,
+    /\bmvp odds\b/,
+    /\bmost likely to win\b/,
+    /\bwho is favored\b/,
+    /\bwho's favored\b/,
+    /\bwho is favourite\b/,
+    /\bwho's favourite\b/,
+  ].some((pattern) => pattern.test(normalized));
+}
+
+async function streamSearchResponse(
+  ai: ReturnType<typeof getGeminiClient>,
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  sseEvent: (data: Record<string, unknown>) => Uint8Array,
+  contents: Content[],
+  mode: MiliMode,
+): Promise<{ text: string; groundingSources: GroundingSource[] }> {
+  let text = '';
+  let groundingSources: GroundingSource[] = [];
+
+  const response = await ai.models.generateContentStream({
+    model: GEMINI_MODEL,
+    contents,
+    config: getSearchToolConfig(mode),
+  });
+
+  for await (const chunk of response) {
+    const candidate = chunk.candidates?.[0];
+    if (candidate) {
+      groundingSources = dedupeSources([
+        ...groundingSources,
+        ...extractGroundingSources(candidate),
+      ]);
+    }
+
+    const parts = candidate?.content?.parts || [];
+    for (const part of parts) {
+      if (!part.text) continue;
+      const safeText = filterResponseContent(part.text);
+      text += safeText;
+      controller.enqueue(sseEvent({ type: 'text', content: safeText }));
+    }
+  }
+
+  return { text, groundingSources };
+}
+
+function normalizeStreamErrorMessage(error: Error): string {
+  const raw = error.message || 'Something went wrong. Please try again.';
+
+  if (raw.includes('include_server_side_tool_invocations')) {
+    return 'The chat tool stack is misconfigured for Gemini built-in search. Normal chat should not hit this now, but if it does, redeploy the latest server code.';
+  }
+
+  const nestedMessageMatch = raw.match(/"message":"([^"]+)"/);
+  if (nestedMessageMatch?.[1]) {
+    return nestedMessageMatch[1].replace(/\\"/g, '"');
+  }
+
+  return raw.substring(0, 200);
 }
 
 /**
@@ -235,10 +334,44 @@ export function handleMiliChat(
         let iterations = 0;
         let totalToolCalls = 0;
         const MAX_TOTAL_TOOL_CALLS = 40; // Hard cap on total tool calls per request
+        const searchOnly = shouldUseSearchOnly(message);
 
         // Send rate limit warning if applicable
         if (rateResult.warning) {
           controller.enqueue(sseEvent({ type: 'warning', message: rateResult.warning }));
+        }
+
+        if (searchOnly) {
+          const searchResult = await streamSearchResponse(ai, controller, sseEvent, currentContents, body.mode);
+          fullResponse = searchResult.text;
+          groundingSources = searchResult.groundingSources;
+
+          if (!fullResponse.trim()) {
+            const fallback = "I couldn't find enough grounded information to answer that cleanly. Try asking in a more specific sports context and I'll take another crack at it.";
+            fullResponse = fallback;
+            controller.enqueue(sseEvent({ type: 'text', content: fallback }));
+          }
+
+          if (groundingSources.length > 0) {
+            controller.enqueue(sseEvent({ type: 'sources', sources: groundingSources }));
+          }
+
+          if (context.onQueryComplete) {
+            try {
+              await context.onQueryComplete({
+                userId: context.userId,
+                queryText: message.substring(0, 2000),
+                responseText: fullResponse.substring(0, 10000),
+                toolsUsed,
+              });
+            } catch (logError) {
+              console.error('Mili: Failed to log query:', logError);
+            }
+          }
+
+          controller.enqueue(sseEvent({ type: 'done' }));
+          controller.close();
+          return;
         }
 
         while (iterations < MAX_TOOL_ITERATIONS) {
@@ -253,13 +386,7 @@ export function handleMiliChat(
           const response = await ai.models.generateContentStream({
             model: GEMINI_MODEL,
             contents: currentContents,
-            config: {
-              systemInstruction: getSystemPrompt(body.mode),
-              tools: [
-                { functionDeclarations: TOOL_DECLARATIONS },
-                { googleSearch: {} },
-              ],
-            },
+            config: getFunctionToolConfig(body.mode),
           });
 
           let hasFunctionCalls = false;
@@ -425,7 +552,7 @@ export function handleMiliChat(
           } else if (error.message.includes('API_KEY') || error.message.includes('401') || error.message.includes('403')) {
             errMsg = 'Invalid Gemini API key. Check GOOGLE_AI_API_KEY.';
           } else {
-            errMsg = error.message.substring(0, 200);
+            errMsg = normalizeStreamErrorMessage(error);
           }
         }
         controller.enqueue(sseEvent({ type: 'error', message: errMsg }));

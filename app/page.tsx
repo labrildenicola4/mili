@@ -3,25 +3,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useChat } from '../src/hooks/use-chat';
 import { MiliLogo } from '../src/components/MiliLogo';
-
-const SUGGESTED = [
-  { label: 'Simulate the NBA', query: "Simulate the rest of the NBA season — who wins the title?" },
-  { label: 'Best value bets tonight', query: "What are tonight's NBA odds and where do you see value based on Elo vs the line?" },
-  { label: 'Who\'s fraudulent?', query: "Which top 10 teams have the weakest strength of schedule? Who's a fraud?" },
-  { label: 'Injury impact', query: "What are the biggest injuries right now across the NBA and NFL and how do they shift the odds?" },
-  { label: 'Head to head breakdown', query: "Give me a full head-to-head breakdown of the Knicks vs Celtics — stats, splits, Elo, and who has the edge" },
-  { label: 'Premier League race', query: "Break down the Premier League title race — who has the hardest remaining schedule?" },
-  { label: 'Daily briefing', query: "Give me the full daily sports briefing across every sport" },
-];
-
-const DEBATE_STARTERS = [
-  { label: 'MJ vs LeBron', query: "MJ is the undisputed GOAT and it's not even close. LeBron stans are delusional." },
-  { label: 'Load management', query: "Load management is soft. Kobe played through broken fingers. This generation couldn't survive the 90s." },
-  { label: 'Haaland vs Mbappé', query: "Haaland is already better than Mbappé and the gap is only growing. Mbappé is overrated." },
-  { label: 'Regular season is dead', query: "The NBA regular season is completely meaningless. 82 games and nobody tries until April." },
-  { label: 'Moneyball killed baseball', query: "Analytics killed baseball. Nobody steals, nobody bunts, just three true outcomes. It used to be beautiful." },
-  { label: 'Small market curse', query: "Small market teams can never win championships in the modern NBA. It's rigged for LA and New York." },
-];
+import { PromptStarterGrid } from '../src/components/PromptStarterGrid';
+import { CAPABILITY_STARTERS, DEBATE_STARTERS } from '../src/lib/prompt-starters';
 
 export default function MiliTestApp() {
   const [input, setInput] = useState('');
@@ -193,39 +176,11 @@ export default function MiliTestApp() {
             </div>
 
             {/* Suggested query pills */}
-            <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 8,
-              justifyContent: 'center',
-              maxWidth: 560,
-              margin: '0 auto',
-            }}>
-              {(debateMode ? DEBATE_STARTERS : SUGGESTED).map(s => (
-                <button
-                  key={s.label}
-                  onClick={() => sendMessage(s.query)}
-                  className="glass-pill"
-                  style={{
-                    padding: '8px 16px',
-                    fontSize: 13,
-                    color: 'var(--text-secondary)',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
-                  onMouseOver={e => {
-                    e.currentTarget.style.borderColor = 'rgba(100, 150, 70, 0.3)';
-                    e.currentTarget.style.color = 'var(--text)';
-                  }}
-                  onMouseOut={e => {
-                    e.currentTarget.style.borderColor = '';
-                    e.currentTarget.style.color = 'var(--text-secondary)';
-                  }}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            <PromptStarterGrid
+              items={debateMode ? DEBATE_STARTERS : CAPABILITY_STARTERS}
+              onSelect={sendMessage}
+              maxWidth={780}
+            />
           </div>
         )}
 

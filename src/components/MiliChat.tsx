@@ -8,6 +8,8 @@ import { MiliMessage, ToolCallIndicator } from './MiliMessage';
 import { MiliInput } from './MiliInput';
 import { MiliUsageBadge } from './MiliUsageBadge';
 import { MiliLogo } from './MiliLogo';
+import { PromptStarterGrid } from './PromptStarterGrid';
+import { COMPACT_CAPABILITY_STARTERS } from '../lib/prompt-starters';
 import type { MiliTheme } from '../types';
 
 interface MiliChatProps {
@@ -18,13 +20,6 @@ interface MiliChatProps {
   onUpgradeClick?: () => void;
   isAuthenticated?: boolean;
 }
-
-const SUGGESTIONS = [
-  "What are today's NBA scores?",
-  'Show me the Premier League table',
-  'Who leads the NFL in passing yards?',
-  "What's the AP Top 25 basketball ranking?",
-];
 
 /**
  * MiliChat — the main chat page component.
@@ -152,32 +147,14 @@ export function MiliChat({
               Live scores, stats, standings, player info — across NBA, NFL, MLB, college sports & soccer
             </p>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center', maxWidth: '360px' }}>
-              {SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  onClick={() => sendMessage(suggestion)}
-                  className={darkMode ? 'glass-pill' : ''}
-                  style={{
-                    padding: '8px 14px',
-                    fontSize: '13px',
-                    fontFamily: "'Cormorant Garamond', serif",
-                    fontWeight: 500,
-                    border: 'none',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    ...(darkMode ? { color: theme.textSecondary } : {
-                      backgroundColor: theme.bgSecondary,
-                      border: `1px solid ${theme.border}`,
-                      borderRadius: '20px',
-                      color: theme.textSecondary,
-                    }),
-                  }}
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
+            <PromptStarterGrid
+              items={COMPACT_CAPABILITY_STARTERS}
+              onSelect={sendMessage}
+              darkMode={darkMode}
+              theme={theme}
+              compact
+              maxWidth={440}
+            />
           </div>
         ) : (
           <>
