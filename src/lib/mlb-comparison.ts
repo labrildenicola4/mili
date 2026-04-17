@@ -140,6 +140,25 @@ function buildPieVisualization(args: {
   };
 }
 
+function formatPieChartTitle(label: string): string {
+  switch (label) {
+    case 'HR':
+      return 'Home Run Share';
+    case 'RBI':
+      return 'RBI Share';
+    case 'Runs':
+      return 'Runs Share';
+    case 'K':
+      return 'Strikeout Share';
+    case 'IP':
+      return 'Innings Share';
+    case 'SV':
+      return 'Save Share';
+    default:
+      return `${label} Share`;
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function analyzeMLBPlayerComparison(args: {
   firstRequested: string;
@@ -310,6 +329,22 @@ export function analyzeMLBPlayerComparison(args: {
       });
     }
 
+    const pieMetric = choosePieMetric(stats, ['homeRuns', 'rbi', 'runs']);
+    if (pieMetric && pieMetric.first != null && pieMetric.second != null) {
+      visualizations.push(buildPieVisualization({
+        id: `mlb-hitting-share-${pieMetric.key}-${firstResolved.name}-${secondResolved.name}`,
+        title: formatPieChartTitle(pieMetric.label),
+        subtitle: `Share of combined ${pieMetric.label.toLowerCase()} between the two hitters`,
+        firstName: firstDisplayName,
+        firstColor: colors.first,
+        firstValue: pieMetric.first,
+        secondName: secondDisplayName,
+        secondColor: colors.second,
+        secondValue: pieMetric.second,
+        valueFormat: 'integer',
+      }));
+    }
+
     const counting = filterChartCategories(
       ['HR', 'RBI', 'Runs', 'SB'],
       [asNumber(firstStats.homeRuns), asNumber(firstStats.rbi), asNumber(firstStats.runs), asNumber(firstStats.stolenBases)],
@@ -328,22 +363,6 @@ export function analyzeMLBPlayerComparison(args: {
         ],
         valueFormat: 'integer',
       });
-    }
-
-    const pieMetric = choosePieMetric(stats, ['homeRuns', 'rbi', 'runs']);
-    if (pieMetric && pieMetric.first != null && pieMetric.second != null) {
-      visualizations.push(buildPieVisualization({
-        id: `mlb-hitting-share-${pieMetric.key}-${firstResolved.name}-${secondResolved.name}`,
-        title: `${pieMetric.label} Share`,
-        subtitle: `Share of combined ${pieMetric.label.toLowerCase()} between the two hitters`,
-        firstName: firstDisplayName,
-        firstColor: colors.first,
-        firstValue: pieMetric.first,
-        secondName: secondDisplayName,
-        secondColor: colors.second,
-        secondValue: pieMetric.second,
-        valueFormat: 'integer',
-      }));
     }
   } else {
     const radar = filterChartCategories(
@@ -426,6 +445,22 @@ export function analyzeMLBPlayerComparison(args: {
       });
     }
 
+    const pieMetric = choosePieMetric(stats, ['strikeOuts', 'inningsPitched', 'saves']);
+    if (pieMetric && pieMetric.first != null && pieMetric.second != null) {
+      visualizations.push(buildPieVisualization({
+        id: `mlb-pitching-share-${pieMetric.key}-${firstResolved.name}-${secondResolved.name}`,
+        title: formatPieChartTitle(pieMetric.label),
+        subtitle: `Share of combined ${pieMetric.label.toLowerCase()} between the two pitchers`,
+        firstName: firstDisplayName,
+        firstColor: colors.first,
+        firstValue: pieMetric.first,
+        secondName: secondDisplayName,
+        secondColor: colors.second,
+        secondValue: pieMetric.second,
+        valueFormat: pieMetric.key === 'inningsPitched' ? 'decimal_1' : 'integer',
+      }));
+    }
+
     const volume = filterChartCategories(
       ['K', 'IP', 'SV'],
       [asNumber(firstStats.strikeOuts), asNumber(firstStats.inningsPitched), asNumber(firstStats.saves)],
@@ -444,22 +479,6 @@ export function analyzeMLBPlayerComparison(args: {
         ],
         valueFormat: 'integer',
       });
-    }
-
-    const pieMetric = choosePieMetric(stats, ['strikeOuts', 'inningsPitched', 'saves']);
-    if (pieMetric && pieMetric.first != null && pieMetric.second != null) {
-      visualizations.push(buildPieVisualization({
-        id: `mlb-pitching-share-${pieMetric.key}-${firstResolved.name}-${secondResolved.name}`,
-        title: `${pieMetric.label} Share`,
-        subtitle: `Share of combined ${pieMetric.label.toLowerCase()} between the two pitchers`,
-        firstName: firstDisplayName,
-        firstColor: colors.first,
-        firstValue: pieMetric.first,
-        secondName: secondDisplayName,
-        secondColor: colors.second,
-        secondValue: pieMetric.second,
-        valueFormat: pieMetric.key === 'inningsPitched' ? 'decimal_1' : 'integer',
-      }));
     }
   }
 
