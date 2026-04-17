@@ -5,7 +5,20 @@ import { ArrowLeft } from 'lucide-react';
 import { useChat } from '../src/hooks/use-chat';
 import { MiliLogo } from '../src/components/MiliLogo';
 import { PromptStarterGrid } from '../src/components/PromptStarterGrid';
+import { VisualizationGallery } from '../src/components/MiliVisualization';
 import { CAPABILITY_STARTERS, DEBATE_STARTERS } from '../src/lib/prompt-starters';
+import type { MiliTheme } from '../src/types';
+
+const PAGE_THEME: MiliTheme = {
+  bg: 'var(--bg)',
+  bgSecondary: 'var(--bg-secondary)',
+  bgTertiary: 'var(--bg-tertiary)',
+  text: 'var(--text)',
+  textSecondary: 'var(--text-secondary)',
+  accent: 'var(--accent)',
+  gold: 'var(--gold)',
+  border: 'var(--border)',
+};
 
 export default function MiliTestApp() {
   const [input, setInput] = useState('');
@@ -238,6 +251,9 @@ export default function MiliTestApp() {
               {msg.role === 'assistant' ? (
                 <>
                   <MarkdownContent content={msg.content} />
+                  {msg.visualizations?.length ? (
+                    <VisualizationGallery visualizations={msg.visualizations} theme={PAGE_THEME} darkMode />
+                  ) : null}
                   {msg.sources && msg.sources.length > 0 && (
                     <div style={{
                       marginTop: 10,
