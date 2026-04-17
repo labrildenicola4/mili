@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { Trash2 } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useChat } from '../hooks/use-chat';
 import { useSubscription } from '../hooks/use-subscription';
 import { MiliMessage, ToolCallIndicator } from './MiliMessage';
@@ -95,20 +95,23 @@ export function MiliChat({
           <button
             onClick={clearMessages}
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: '32px',
-              height: '32px',
-              borderRadius: '50%',
-              border: 'none',
-              background: 'transparent',
+              gap: '6px',
+              padding: '8px 12px',
+              border: darkMode ? 'none' : `1px solid ${theme.border}`,
+              borderRadius: '999px',
+              background: darkMode ? 'rgba(10, 18, 12, 0.42)' : theme.bgSecondary,
               cursor: 'pointer',
               color: theme.textSecondary,
+              fontSize: '13px',
+              fontFamily: "'JetBrains Mono', monospace",
             }}
-            aria-label="Clear chat"
+            aria-label="Back home"
           >
-            <Trash2 size={16} />
+            <ArrowLeft size={14} />
+            Back
           </button>
         )}
       </div>

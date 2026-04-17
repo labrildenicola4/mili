@@ -8,24 +8,38 @@ export interface PromptStarter {
 
 export const CAPABILITY_STARTERS: PromptStarter[] = [
   {
+    tag: 'Start Here',
+    title: 'All Capabilities',
+    blurb: 'See dashboards, charts, comparisons, xG, odds, and matchup modeling.',
+    query: 'Show me all your capabilities across NBA, NFL, MLB, soccer, charts, dashboards, comparisons, and betting analysis. Give example prompts for each.',
+    tone: 'neutral',
+  },
+  {
     tag: 'NBA',
     title: 'Shot Profile',
-    blurb: "See where SGA actually gets his offense.",
-    query: "Show me Shai Gilgeous-Alexander's shot profile with charts.",
+    blurb: "See where Brunson actually gets his offense.",
+    query: "Show me Jalen Brunson's shot profile with charts.",
     tone: 'blue',
   },
   {
     tag: 'NBA',
     title: 'Team Dashboard',
-    blurb: 'Break down the Thunder with visuals.',
-    query: 'Give me the Thunder team dashboard.',
+    blurb: 'Break down the Celtics with visuals.',
+    query: 'Give me the Celtics team dashboard.',
+    tone: 'blue',
+  },
+  {
+    tag: 'NFL',
+    title: 'Matchup Model',
+    blurb: 'Blend Elo, injuries, odds, and edges.',
+    query: 'Give me a full Chiefs vs Ravens matchup breakdown — Elo, injuries, odds, and who has the edge.',
     tone: 'blue',
   },
   {
     tag: 'Soccer',
     title: 'Process Profile',
-    blurb: "Check Arsenal's xG, xPTS, and pressure profile.",
-    query: "Give me Arsenal's team process profile in the Premier League with charts.",
+    blurb: "Check Liverpool's xG, xPTS, and pressure profile.",
+    query: "Give me Liverpool's team process profile in the Premier League with charts.",
     tone: 'green',
   },
   {
@@ -68,10 +82,11 @@ export const CAPABILITY_STARTERS: PromptStarter[] = [
 export const COMPACT_CAPABILITY_STARTERS: PromptStarter[] = [
   CAPABILITY_STARTERS[0],
   CAPABILITY_STARTERS[1],
-  CAPABILITY_STARTERS[2],
   CAPABILITY_STARTERS[3],
+  CAPABILITY_STARTERS[4],
   CAPABILITY_STARTERS[5],
   CAPABILITY_STARTERS[7],
+  CAPABILITY_STARTERS[8],
 ];
 
 export const DEBATE_STARTERS: PromptStarter[] = [

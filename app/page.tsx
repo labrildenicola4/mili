@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { useChat } from '../src/hooks/use-chat';
 import { MiliLogo } from '../src/components/MiliLogo';
 import { PromptStarterGrid } from '../src/components/PromptStarterGrid';
@@ -12,7 +13,7 @@ export default function MiliTestApp() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const { messages, isStreaming, activeTools, error, sendMessage: sendChatMessage } = useChat({
+  const { messages, isStreaming, activeTools, error, sendMessage: sendChatMessage, clearMessages } = useChat({
     apiEndpoint: '/api/chat',
     mode: debateMode ? 'debate' : undefined,
     historyLimit: 20,
@@ -50,6 +51,13 @@ export default function MiliTestApp() {
       e.preventDefault();
       sendMessage();
     }
+  }
+
+  function handleBackHome() {
+    clearMessages();
+    setInput('');
+    setDebateMode(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   const queryCount = messages.filter(m => m.role === 'user').length;
@@ -94,9 +102,31 @@ export default function MiliTestApp() {
           </p>
         </div>
 
-        {/* Stats badge */}
-        <div className="glass-badge" style={{ color: 'var(--text-secondary)' }}>
-          {queryCount > 0 ? `${queryCount} queries` : 'Live sports data'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {messages.length > 0 && (
+            <button
+              onClick={handleBackHome}
+              className="glass-pill"
+              style={{
+                padding: '8px 12px',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                color: 'var(--text)',
+                fontFamily: 'inherit',
+                fontSize: 13,
+              }}
+            >
+              <ArrowLeft size={14} />
+              Back
+            </button>
+          )}
+
+          <div className="glass-badge" style={{ color: 'var(--text-secondary)' }}>
+            {queryCount > 0 ? `${queryCount} queries` : 'Live sports data'}
+          </div>
         </div>
       </header>
 
