@@ -49,6 +49,10 @@ function asNumber(value: JsonLike): number | null {
   return null;
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
 function betterValue(first: number | null, second: number | null, higherIsBetter: boolean): ComparisonStat['better'] {
   if (first == null || second == null) return 'unclear';
   if (Math.abs(first - second) < 0.0001) return 'even';
@@ -74,6 +78,16 @@ function filterChartCategories(
     firstValues: filtered.map(item => item.first),
     secondValues: filtered.map(item => item.second),
   };
+}
+
+function normalizePair(first: number | null, second: number | null): [number | null, number | null] {
+  if (first == null && second == null) return [null, null];
+  const maxValue = Math.max(first ?? 0, second ?? 0);
+  if (maxValue <= 0) return [0, 0];
+  return [
+    first == null ? null : round1((first / maxValue) * 100),
+    second == null ? null : round1((second / maxValue) * 100),
+  ];
 }
 
 function buildSummary(
@@ -251,7 +265,7 @@ export function analyzeMLBPlayerComparison(args: {
   const visualizations: ChatVisualization[] = [];
 
   if (args.group === 'hitting') {
-    const radar = filterChartCategories(
+    const percentileRadar = filterChartCategories(
       ['xwOBA', 'xBA', 'xSLG', 'Hard Hit', 'Barrel', 'Bat Speed', 'Sprint'],
       [
         asNumber(firstPercentiles?.xwOBA),
@@ -272,21 +286,52 @@ export function analyzeMLBPlayerComparison(args: {
         asNumber(secondPercentiles?.sprintSpeed),
       ],
     );
-    if (radar.labels.length >= 3) {
+    if (percentileRadar.labels.length >= 3) {
       visualizations.push({
         id: `mlb-hitting-radar-${firstResolved.name}-${secondResolved.name}`,
         kind: 'radar_compare',
         title: 'Statcast Percentile Radar',
         subtitle: 'League-relative quality-of-contact and athletic profile',
-        axes: radar.labels,
+        axes: percentileRadar.labels,
         series: [
-          { name: firstDisplayName, color: colors.first, values: radar.firstValues, fillOpacity: 0.18 },
-          { name: secondDisplayName, color: colors.second, values: radar.secondValues, fillOpacity: 0.16 },
+          { name: firstDisplayName, color: colors.first, values: percentileRadar.firstValues, fillOpacity: 0.18 },
+          { name: secondDisplayName, color: colors.second, values: percentileRadar.secondValues, fillOpacity: 0.16 },
         ],
         maxValue: 100,
         valueFormat: 'percent_0',
         footer: 'Percentile values are pulled from Baseball Savant Statcast leaderboards.',
       });
+    } else {
+      const fallbackRadar = [
+        { label: 'AVG', first: asNumber(firstStats.avg), second: asNumber(secondStats.avg) },
+        { label: 'OBP', first: asNumber(firstStats.obp), second: asNumber(secondStats.obp) },
+        { label: 'SLG', first: asNumber(firstStats.slg), second: asNumber(secondStats.slg) },
+        { label: 'OPS', first: asNumber(firstStats.ops), second: asNumber(secondStats.ops) },
+        { label: 'xBA', first: asNumber(firstExpected?.xBA), second: asNumber(secondExpected?.xBA) },
+        { label: 'xwOBA', first: asNumber(firstExpected?.xwOBA), second: asNumber(secondExpected?.xwOBA) },
+      ]
+        .map(axis => {
+          const [first, second] = normalizePair(axis.first, axis.second);
+          return { label: axis.label, first, second };
+        })
+        .filter(axis => axis.first != null || axis.second != null);
+
+      if (fallbackRadar.length >= 3) {
+        visualizations.push({
+          id: `mlb-hitting-radar-fallback-${firstResolved.name}-${secondResolved.name}`,
+          kind: 'radar_compare',
+          title: 'Hitting Profile Radar',
+          subtitle: 'Normalized offensive shape from current-season production and expected quality',
+          axes: fallbackRadar.map(axis => axis.label),
+          series: [
+            { name: firstDisplayName, color: colors.first, values: fallbackRadar.map(axis => axis.first), fillOpacity: 0.18 },
+            { name: secondDisplayName, color: colors.second, values: fallbackRadar.map(axis => axis.second), fillOpacity: 0.16 },
+          ],
+          maxValue: 100,
+          valueFormat: 'percent_0',
+          footer: 'Axes are normalized to the stronger of the two compared hitters when full percentile data is unavailable.',
+        });
+      }
     }
 
     const slash = filterChartCategories(
@@ -345,25 +390,6 @@ export function analyzeMLBPlayerComparison(args: {
       }));
     }
 
-    const counting = filterChartCategories(
-      ['HR', 'RBI', 'Runs', 'SB'],
-      [asNumber(firstStats.homeRuns), asNumber(firstStats.rbi), asNumber(firstStats.runs), asNumber(firstStats.stolenBases)],
-      [asNumber(secondStats.homeRuns), asNumber(secondStats.rbi), asNumber(secondStats.runs), asNumber(secondStats.stolenBases)],
-    );
-    if (counting.labels.length > 0) {
-      visualizations.push({
-        id: `mlb-hitting-counting-${firstResolved.name}-${secondResolved.name}`,
-        kind: 'bar',
-        title: 'Counting Production Comparison',
-        subtitle: 'Season totals',
-        categories: counting.labels,
-        series: [
-          { name: firstDisplayName, color: colors.first, values: counting.firstValues },
-          { name: secondDisplayName, color: colors.second, values: counting.secondValues },
-        ],
-        valueFormat: 'integer',
-      });
-    }
   } else {
     const radar = filterChartCategories(
       ['xERA', 'xwOBA', 'xBA', 'xSLG', 'Whiff', 'Chase', 'K Rate', 'Command'],
