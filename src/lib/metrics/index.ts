@@ -14,6 +14,16 @@ export {
   type NBAAdvancedStats,
 } from './nba';
 
+export {
+  getNBAShotValue, getNBALeagueShotValueTable,
+  type NBATeamShotValue, type TeamZoneStats,
+} from './nba-shot-value';
+
+export {
+  getNBAClutchProfile,
+  type NBAClutchProfile,
+} from './nba-clutch';
+
 // NFL
 export {
   getNFLAdvancedStats,

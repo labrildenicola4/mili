@@ -1,0 +1,78 @@
+{
+  "label": "NBA Playoffs Opening Day Scorecard",
+  "sport": "nba",
+  "date": "2026-04-18",
+  "prompt": "There are 4 nba playoff games. I want to get the correct winner for each one. Give me the simulations and break downs for today",
+  "note": "The first model below is the exact answer you pasted into chat. The second is a post-fix rerun captured only for rough confidence comparison.",
+  "models": [
+    {
+      "name": "mili-original-response",
+      "description": "Winner and probability values quoted from the original April 18 response.",
+      "picks": [
+        {
+          "gameId": "401869187",
+          "homeTeam": "Cavaliers",
+          "awayTeam": "Raptors",
+          "predictedWinner": "Cavaliers",
+          "winProbability": 0.708
+        },
+        {
+          "gameId": "401869188",
+          "homeTeam": "Nuggets",
+          "awayTeam": "Timberwolves",
+          "predictedWinner": "Nuggets",
+          "winProbability": 0.788
+        },
+        {
+          "gameId": "401869189",
+          "homeTeam": "Knicks",
+          "awayTeam": "Hawks",
+          "predictedWinner": "Knicks",
+          "winProbability": 0.627
+        },
+        {
+          "gameId": "401869190",
+          "homeTeam": "Lakers",
+          "awayTeam": "Rockets",
+          "predictedWinner": "Lakers",
+          "winProbability": 0.623
+        }
+      ]
+    },
+    {
+      "name": "mili-patched-ensemble-posthoc",
+      "description": "predictGame output after fixing full-name team resolution and regression alignment in the predictor.",
+      "note": "This was generated after the bug fix and after the games were already final in the database, so treat it as a rough comparison only.",
+      "picks": [
+        {
+          "gameId": "401869187",
+          "homeTeam": "Cavaliers",
+          "awayTeam": "Raptors",
+          "predictedWinner": "Cavaliers",
+          "winProbability": 0.753
+        },
+        {
+          "gameId": "401869188",
+          "homeTeam": "Nuggets",
+          "awayTeam": "Timberwolves",
+          "predictedWinner": "Nuggets",
+          "winProbability": 0.697
+        },
+        {
+          "gameId": "401869189",
+          "homeTeam": "Knicks",
+          "awayTeam": "Hawks",
+          "predictedWinner": "Knicks",
+          "winProbability": 0.596
+        },
+        {
+          "gameId": "401869190",
+          "homeTeam": "Lakers",
+          "awayTeam": "Rockets",
+          "predictedWinner": "Lakers",
+          "winProbability": 0.618
+        }
+      ]
+    }
+  ]
+}

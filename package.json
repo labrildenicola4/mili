@@ -27,6 +27,7 @@
     "build:lib": "tsup",
     "dev:lib": "tsup --watch",
     "lint": "tsc --noEmit -p tsconfig.app.json",
+    "score:snapshot": "node scripts/grade-prediction-snapshot.mjs",
     "clean": "rm -rf dist .next"
   },
   "peerDependencies": {

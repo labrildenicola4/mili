@@ -9,7 +9,7 @@ import { getEloRatings } from '../analytics';
 import {
   getStrengthOfSchedule, getScheduleFactors, pythagoreanExpectation,
   getNBAAdvancedStats, getNFLAdvancedStats, getMLBAdvancedStats,
-  getNHLAdvancedStats,
+  getNHLAdvancedStats, getNBAShotValue, getNBAClutchProfile,
 } from '../metrics';
 import { toolResultCache, buildToolCacheKey } from '../cache';
 import {
@@ -44,6 +44,9 @@ export interface SportFeatures {
   // NBA: Net Rating, pace, Four Factors differentials
   netRatingDiff?: number;     // Home NetRtg - Away NetRtg (per 100 possessions)
   paceDiff?: number;          // Pace differential
+  shotQualityDiff?: number;   // Home xPPS vs league - Away xPPS vs league (shot-diet edge)
+  shotMakingDiff?: number;    // Home actual-vs-expected PPS - Away (finishing edge)
+  clutchEdgeDiff?: number;    // Home close-game winPct edge - Away close-game winPct edge
 
   // NFL: Margin consistency, close-game performance
   marginStdDevDiff?: number;  // Home consistency - Away consistency (lower = more consistent)
@@ -103,13 +106,90 @@ const ELO_HOME_ADVANTAGE: Record<string, number> = {
 
 /** Feature names used for training, by sport (keep count low to avoid overfitting on ~500 games) */
 const TRAINING_FEATURES: Record<string, string[]> = {
-  nba: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'netRatingDiff'],
+  nba: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'netRatingDiff', 'shotQualityDiff', 'clutchEdgeDiff'],
   nfl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'marginStdDevDiff'],
   mlb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
   ncaab: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
   cfb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
   nhl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
 };
+
+function normalizeTeamName(value: string): string {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreTeamMatch(query: string, candidate: string, abbrev?: string): number {
+  const normalizedQuery = normalizeTeamName(query);
+  const normalizedCandidate = normalizeTeamName(candidate);
+  const normalizedAbbrev = normalizeTeamName(abbrev || '');
+
+  if (!normalizedQuery || !normalizedCandidate) return -1;
+  if (normalizedQuery === normalizedCandidate) return 100;
+  if (normalizedAbbrev && normalizedQuery === normalizedAbbrev) return 98;
+  if (normalizedCandidate.includes(normalizedQuery) || normalizedQuery.includes(normalizedCandidate)) {
+    return 95;
+  }
+
+  const queryTokens = normalizedQuery.split(' ').filter(Boolean);
+  const candidateTokens = normalizedCandidate.split(' ').filter(Boolean);
+  const lastQueryToken = queryTokens[queryTokens.length - 1];
+  const lastCandidateToken = candidateTokens[candidateTokens.length - 1];
+
+  if (
+    lastQueryToken &&
+    lastCandidateToken &&
+    (lastQueryToken === lastCandidateToken ||
+      lastCandidateToken.includes(lastQueryToken) ||
+      lastQueryToken.includes(lastCandidateToken))
+  ) {
+    return 92;
+  }
+
+  let overlap = 0;
+  for (const queryToken of queryTokens) {
+    const matched = candidateTokens.some((candidateToken) =>
+      queryToken === candidateToken ||
+      queryToken.includes(candidateToken) ||
+      candidateToken.includes(queryToken) ||
+      (queryToken.length >= 3 &&
+        candidateToken.length >= 3 &&
+        queryToken.slice(0, 3) === candidateToken.slice(0, 3)),
+    );
+    if (matched) overlap++;
+  }
+
+  if (overlap === 0) return -1;
+  return Math.round((overlap / Math.max(queryTokens.length, candidateTokens.length)) * 85);
+}
+
+function findMatchingEloTeam(
+  teams: { name: string; abbrev?: string; elo: number; recentForm: number }[],
+  query: string,
+) {
+  let bestMatch: { name: string; abbrev?: string; elo: number; recentForm: number } | null = null;
+  let bestScore = -1;
+
+  for (const team of teams) {
+    const score = scoreTeamMatch(query, team.name, team.abbrev);
+    if (score > bestScore) {
+      bestMatch = team;
+      bestScore = score;
+    }
+  }
+
+  return bestScore >= 70 ? bestMatch : null;
+}
+
+function teamNamesMatch(query: string, candidate: string): boolean {
+  return scoreTeamMatch(query, candidate) >= 70;
+}
 
 // ============================================================
 // Sport-specific feature extraction
@@ -136,9 +216,13 @@ async function buildSportFeatures(
       case 'nba':
       case 'ncaab': {
         if (sport === 'nba') {
-          const [homeStats, awayStats] = await Promise.all([
+          const [homeStats, awayStats, homeShot, awayShot, homeClutch, awayClutch] = await Promise.all([
             getNBAAdvancedStats(supabase, homeTeam),
             getNBAAdvancedStats(supabase, awayTeam),
+            getNBAShotValue(supabase, homeTeam).catch(() => ({ error: 'unavailable' })),
+            getNBAShotValue(supabase, awayTeam).catch(() => ({ error: 'unavailable' })),
+            getNBAClutchProfile(supabase, homeTeam).catch(() => ({ error: 'unavailable' })),
+            getNBAClutchProfile(supabase, awayTeam).catch(() => ({ error: 'unavailable' })),
           ]);
           if (!('error' in homeStats) && !('error' in awayStats)) {
             features = {
@@ -146,6 +230,13 @@ async function buildSportFeatures(
               netRatingDiff: homeStats.netRating - awayStats.netRating,
               paceDiff: homeStats.pace - awayStats.pace,
             };
+            if (!('error' in homeShot) && !('error' in awayShot)) {
+              features.shotQualityDiff = homeShot.shotQualityIndex - awayShot.shotQualityIndex;
+              features.shotMakingDiff = homeShot.shotMakingIndex - awayShot.shotMakingIndex;
+            }
+            if (!('error' in homeClutch) && !('error' in awayClutch)) {
+              features.clutchEdgeDiff = homeClutch.clutchEdge - awayClutch.clutchEdge;
+            }
           }
         }
         break;
@@ -223,14 +314,14 @@ async function extractFeatures(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const allTeams = (eloData.topTeams || []) as any[];
 
-  const homeEloTeam = allTeams.find((t: { name: string }) =>
-    t.name.toLowerCase().includes(homeTeam.toLowerCase()));
-  const awayEloTeam = allTeams.find((t: { name: string }) =>
-    t.name.toLowerCase().includes(awayTeam.toLowerCase()));
+  const homeEloTeam = findMatchingEloTeam(allTeams, homeTeam);
+  const awayEloTeam = findMatchingEloTeam(allTeams, awayTeam);
 
   if (!homeEloTeam || !awayEloTeam) return null;
 
   const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
+  const resolvedHomeTeam = homeEloTeam.name;
+  const resolvedAwayTeam = awayEloTeam.name;
 
   // Parallel data fetch: game history + SOS + schedule + sport-specific
   const sportType = SPORT_TYPE_MAP[sport];
@@ -248,20 +339,20 @@ async function extractFeatures(
       .select('home_team_name, home_score, away_score, game_date')
       .eq('sport_type', sportType)
       .eq('status', 'final')
-      .or(`home_team_name.ilike.%${homeTeam}%,away_team_name.ilike.%${homeTeam}%`)
+      .or(`home_team_name.ilike.%${resolvedHomeTeam}%,away_team_name.ilike.%${resolvedHomeTeam}%`)
       .order('game_date', { ascending: true }),
     supabase
       .from('espn_games_cache')
       .select('home_team_name, home_score, away_score, game_date')
       .eq('sport_type', sportType)
       .eq('status', 'final')
-      .or(`home_team_name.ilike.%${awayTeam}%,away_team_name.ilike.%${awayTeam}%`)
+      .or(`home_team_name.ilike.%${resolvedAwayTeam}%,away_team_name.ilike.%${resolvedAwayTeam}%`)
       .order('game_date', { ascending: true }),
-    getStrengthOfSchedule(supabase, sport, homeTeam).catch(() => null),
-    getStrengthOfSchedule(supabase, sport, awayTeam).catch(() => null),
-    getScheduleFactors(supabase, sport, homeTeam).catch(() => null),
-    getScheduleFactors(supabase, sport, awayTeam).catch(() => null),
-    buildSportFeatures(supabase, sport, homeTeam, awayTeam),
+    getStrengthOfSchedule(supabase, sport, resolvedHomeTeam).catch(() => null),
+    getStrengthOfSchedule(supabase, sport, resolvedAwayTeam).catch(() => null),
+    getScheduleFactors(supabase, sport, resolvedHomeTeam).catch(() => null),
+    getScheduleFactors(supabase, sport, resolvedAwayTeam).catch(() => null),
+    buildSportFeatures(supabase, sport, resolvedHomeTeam, resolvedAwayTeam),
   ]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -270,7 +361,7 @@ async function extractFeatures(
     let pf = 0, pa = 0, wins = 0;
     const margins: number[] = [];
     for (const g of games) {
-      const isHome = (g.home_team_name || '').toLowerCase().includes(teamName.toLowerCase());
+      const isHome = teamNamesMatch(teamName, g.home_team_name || '');
       const ts = isHome ? (g.home_score ?? 0) : (g.away_score ?? 0);
       const os = isHome ? (g.away_score ?? 0) : (g.home_score ?? 0);
       margins.push(ts - os);
@@ -344,6 +435,12 @@ function buildFeatureArray(
   if (sportFeatures) {
     if (featureNames.includes('netRatingDiff') && sportFeatures.netRatingDiff != null) {
       features.push(sportFeatures.netRatingDiff);
+    }
+    if (featureNames.includes('shotQualityDiff') && sportFeatures.shotQualityDiff != null) {
+      features.push(sportFeatures.shotQualityDiff);
+    }
+    if (featureNames.includes('clutchEdgeDiff') && sportFeatures.clutchEdgeDiff != null) {
+      features.push(sportFeatures.clutchEdgeDiff);
     }
     if (featureNames.includes('marginStdDevDiff') && sportFeatures.marginStdDevDiff != null) {
       features.push(sportFeatures.marginStdDevDiff);
@@ -536,11 +633,30 @@ export async function predictGame(
         pythLuckDiff,
         features.sportSpecific,
       );
-      regressionPrediction = predictLogistic(trained.model, predictionFeatures);
-      regressionSource = {
-        homeWinProb: Math.round(regressionPrediction.probability * 1000) / 10,
-        weight: 0.35,
-      };
+      const expectedFeatureCount =
+        trained.model.normParams?.means.length ??
+        Math.max(0, trained.model.coefficients.length - 1);
+      const alignedFeatures = predictionFeatures.length >= expectedFeatureCount
+        ? predictionFeatures.slice(0, expectedFeatureCount)
+        : [
+          ...predictionFeatures,
+          ...new Array(expectedFeatureCount - predictionFeatures.length).fill(0),
+        ];
+
+      regressionPrediction = predictLogistic(trained.model, alignedFeatures);
+
+      if (
+        Number.isFinite(regressionPrediction.probability) &&
+        Number.isFinite(regressionPrediction.confidence.lower) &&
+        Number.isFinite(regressionPrediction.confidence.upper)
+      ) {
+        regressionSource = {
+          homeWinProb: Math.round(regressionPrediction.probability * 1000) / 10,
+          weight: 0.35,
+        };
+      } else {
+        regressionPrediction = null;
+      }
     } catch {
       // Regression failed — use Elo only
     }
@@ -556,26 +672,33 @@ export async function predictGame(
   }
 
   // Ensemble: weighted average of available sources
-  const sources = [eloSource];
-  if (regressionSource) sources.push(regressionSource);
-  if (marketSource) sources.push(marketSource);
+  const sources = [eloSource, regressionSource, marketSource]
+    .filter((source): source is { homeWinProb: number; weight: number } =>
+      source != null && Number.isFinite(source.homeWinProb));
 
   // Normalize weights
   const totalWeight = sources.reduce((s, src) => s + src.weight, 0);
   const ensembleHomeProb = sources.reduce((s, src) =>
     s + (src.homeWinProb / 100) * (src.weight / totalWeight), 0);
+  const safeEnsembleHomeProb = Number.isFinite(ensembleHomeProb)
+    ? ensembleHomeProb
+    : eloSource.homeWinProb / 100;
 
   // Confidence interval
   let ciLower: number, ciUpper: number;
-  if (regressionPrediction) {
+  if (
+    regressionPrediction &&
+    Number.isFinite(regressionPrediction.confidence.lower) &&
+    Number.isFinite(regressionPrediction.confidence.upper)
+  ) {
     ciLower = regressionPrediction.confidence.lower;
     ciUpper = regressionPrediction.confidence.upper;
   } else {
     // Approximate CI from source disagreement
     const probs = sources.map(s => s.homeWinProb / 100);
     const sd = probs.length > 1 ? stdDev(probs) : 0.08;
-    ciLower = Math.max(0.01, ensembleHomeProb - 1.645 * sd);
-    ciUpper = Math.min(0.99, ensembleHomeProb + 1.645 * sd);
+    ciLower = Math.max(0.01, safeEnsembleHomeProb - 1.645 * sd);
+    ciUpper = Math.min(0.99, safeEnsembleHomeProb + 1.645 * sd);
   }
 
   // Key factors (enriched with Moneyball insights)
@@ -629,6 +752,18 @@ export async function predictGame(
       const better = sf.netRatingDiff > 0 ? homeTeam : awayTeam;
       keyFactors.push(`${better} has ${Math.abs(sf.netRatingDiff).toFixed(1)} better Net Rating per 100 possessions`);
     }
+    if (sf.shotQualityDiff != null && Math.abs(sf.shotQualityDiff) >= 1.5) {
+      const better = sf.shotQualityDiff > 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${better} generates better shots (xPPS edge: ${Math.abs(sf.shotQualityDiff).toFixed(1)})`);
+    }
+    if (sf.shotMakingDiff != null && Math.abs(sf.shotMakingDiff) >= 2) {
+      const hotter = sf.shotMakingDiff > 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${hotter} is finishing above expected on the same shot mix — ${sf.shotMakingDiff > 0 ? 'hot, but watch for regression' : 'cold, due for positive regression'}`);
+    }
+    if (sf.clutchEdgeDiff != null && Math.abs(sf.clutchEdgeDiff) >= 10) {
+      const sharper = sf.clutchEdgeDiff > 0 ? homeTeam : awayTeam;
+      keyFactors.push(`${sharper} has a ${Math.abs(sf.clutchEdgeDiff).toFixed(0)}-pt close-game winPct edge — likely noise, but Moneyball flag`);
+    }
     if (sf.marginStdDevDiff != null && Math.abs(sf.marginStdDevDiff) >= 3) {
       const consistent = sf.marginStdDevDiff < 0 ? homeTeam : awayTeam;
       keyFactors.push(`${consistent} is more consistent (lower scoring variance)`);
@@ -646,7 +781,10 @@ export async function predictGame(
 
   // Method description
   const methodParts = ['Elo'];
-  if (regressionSource) methodParts.push(`Logistic Regression (${TRAINING_FEATURES[sport]?.length ?? 4} features)`);
+  const regressionFeatureCount = trained?.model?.featureNames?.length
+    ? trained.model.featureNames.length - 1
+    : Math.max(0, trained?.model?.coefficients.length ?? 5) - 1;
+  if (regressionSource) methodParts.push(`Logistic Regression (${regressionFeatureCount || 4} features)`);
   if (marketSource) methodParts.push('Market Odds');
   if (injuryAdjustments && (injuryAdjustments.home !== 0 || injuryAdjustments.away !== 0)) {
     methodParts.push('Injury-Adjusted');
@@ -658,8 +796,8 @@ export async function predictGame(
     awayTeam,
     sport,
     model: {
-      homeWinProb: Math.round(ensembleHomeProb * 1000) / 10,
-      awayWinProb: Math.round((1 - ensembleHomeProb) * 1000) / 10,
+      homeWinProb: Math.round(safeEnsembleHomeProb * 1000) / 10,
+      awayWinProb: Math.round((1 - safeEnsembleHomeProb) * 1000) / 10,
       confidence: {
         lower: Math.round(ciLower * 1000) / 10,
         upper: Math.round(ciUpper * 1000) / 10,
