@@ -176,6 +176,8 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   get_nba_player_stats: 'NBA player stats',
   get_nba_player_shot_profile: 'NBA shot profile',
   get_nba_team_rankings: 'NBA rankings',
+  get_nba_shot_value: 'NBA team shot value',
+  get_nba_clutch_profile: 'NBA clutch regression',
   compare_nba_players: 'player comparison',
   // NFL
   get_nfl_games: 'NFL scores',

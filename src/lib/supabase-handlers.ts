@@ -769,6 +769,27 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       toolResultCache.set(cacheKey, payload, getTTLForTool('get_nba_team_rankings'));
       return payload;
     },
+    get_nba_shot_value: async (args: { team: string; season_type?: string }) => {
+      const seasonType = args.season_type === 'Playoffs' ? 'Playoffs' : 'Regular Season';
+      const cacheKey = `nba:shot-value:${args.team.toLowerCase()}:${seasonType}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getNBAShotValue } = await import('./metrics/nba-shot-value');
+      const result = await getNBAShotValue(supabase, args.team, { seasonType });
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 60 * 60_000); // 1h
+      return result;
+    },
+    get_nba_clutch_profile: async (args: { team: string }) => {
+      const cacheKey = `nba:clutch:${args.team.toLowerCase()}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getNBAClutchProfile } = await import('./metrics/nba-clutch');
+      const result = await getNBAClutchProfile(supabase, args.team);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 15 * 60_000);
+      return result;
+    },
     compare_nba_players: async (args: { player_1: string; player_2: string; season_1?: number; season_2?: number }) => {
       const firstTarget = extractNBAComparisonTarget(args.player_1, normalizeSeasonInput(args.season_1));
       const secondTarget = extractNBAComparisonTarget(args.player_2, normalizeSeasonInput(args.season_2));

@@ -117,6 +117,31 @@ const get_nba_team_rankings: FunctionDeclaration = {
   parametersJsonSchema: { type: 'object', properties: {} },
 };
 
+const get_nba_shot_value: FunctionDeclaration = {
+  name: 'get_nba_shot_value',
+  description: 'Baseball-Savant-style shot-value breakdown for an NBA team. Decomposes offense into two Moneyball signals: shot quality (xPPS vs league — shot-diet edge) and shot making (actual PPS above or below expected — finishing/regression signal). Returns zone-by-zone attempt shares vs league, make-rate vs league, and chart-ready visuals. Use for "how good is this team\'s shot profile?", "are their makes sustainable?", "who takes the best/worst shots in the NBA?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team: { type: 'string', description: 'NBA team name, e.g. "Celtics", "Thunder", "Knicks".' },
+      season_type: { type: 'string', description: 'Optional: "Regular Season" (default) or "Playoffs".' },
+    },
+    required: ['team'],
+  },
+};
+
+const get_nba_clutch_profile: FunctionDeclaration = {
+  name: 'get_nba_clutch_profile',
+  description: 'Analyzes an NBA team\'s close-game record vs overall record. Identifies regression candidates — teams with unsustainably high or low close-game winPct (which historically regresses to ~50%). Returns close-game record, blowout record, clutch edge, and a regression verdict. Use for "are they really clutch or just lucky?", "which team is due to fall off?", or "is this hot streak real?"',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      team: { type: 'string', description: 'NBA team name, e.g. "Nuggets", "Lakers".' },
+    },
+    required: ['team'],
+  },
+};
+
 const compare_nba_players: FunctionDeclaration = {
   name: 'compare_nba_players',
   description: 'Compare two NBA players side by side with chart-ready visualizations. Supports natural phrases like "2021 Steph vs 2025 Brunson", "2018 KD vs 2025 Wemby", or "Luka Mavs vs Shai Thunder". Optional season_1 and season_2 let Mili compare different seasons, including same-player season vs season. Returns per-game production, shooting efficiency, workload context, and radar-style profile visuals.',
@@ -1269,7 +1294,7 @@ const get_model_performance: FunctionDeclaration = {
 
 export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   // NBA
-  get_nba_games, get_nba_game_details, get_nba_standings, get_nba_leaders, get_nba_team_details, get_nba_player_stats, get_nba_player_shot_profile, get_nba_team_rankings, compare_nba_players,
+  get_nba_games, get_nba_game_details, get_nba_standings, get_nba_leaders, get_nba_team_details, get_nba_player_stats, get_nba_player_shot_profile, get_nba_team_rankings, get_nba_shot_value, get_nba_clutch_profile, compare_nba_players,
   // NFL
   get_nfl_games, get_nfl_game_details, get_nfl_standings, get_nfl_leaders, get_nfl_team_stats,
   // MLB
