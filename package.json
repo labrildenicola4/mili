@@ -14,6 +14,11 @@
       "import": "./dist/server.mjs",
       "require": "./dist/server.js",
       "types": "./dist/server.d.ts"
+    },
+    "./backtest": {
+      "import": "./dist/backtest.mjs",
+      "require": "./dist/backtest.js",
+      "types": "./dist/backtest.d.ts"
     }
   },
   "files": [
@@ -28,6 +33,8 @@
     "dev:lib": "tsup --watch",
     "lint": "tsc --noEmit -p tsconfig.app.json",
     "score:snapshot": "node scripts/grade-prediction-snapshot.mjs",
+    "backtest": "tsup && node scripts/run-backtest.mjs",
+    "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
     "clean": "rm -rf dist .next"
   },
   "peerDependencies": {

@@ -41,6 +41,26 @@ npm run score:snapshot   # grades a snapshot against actual outcomes
 
 Snapshot grading normalizes team names fuzzily, marks each pick right or wrong, and reports calibration — so model changes are judged on recorded predictions, not vibes. Supabase tables (`mili_predictions`, `mili_value_log`) keep the audit trail.
 
+## Backtested, per sport
+
+`src/lib/backtest/` replays every finished game in the cache in date order, predicting each one from state built only from earlier games (incremental Elo + a periodically refit logistic regression — the same math the live predictor uses), then grading against the real result. No lookahead by construction: `npm run backtest:selftest` asserts that the prediction for game *k* is byte-identical whether the engine sees games `[0..k]` or the full season, alongside a hand-computed Elo chain that locks the arithmetic to the production engine.
+
+Measured on ~6,500 real games (August 2026):
+
+| Sport | Graded | Accuracy | Home-pick baseline | Brier | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| NBA | 649 | **69.2%** | 56.0% | 0.197 | Real signal, well calibrated |
+| NCAAB | 1,709 | **65.2%** | 59.8% | 0.215 | Solid edge over baseline |
+| NHL | 580 | **57.9%** | 52.2% | 0.245 | Modest edge; ensemble beats either source alone |
+| MLB | 2,251 | 53.9% | 53.2% | 0.249 | ≈ home-pick — game-level features can't see starting pitchers |
+| NFL / CFB | 0 | — | — | — | Not enough cached history to grade honestly |
+
+High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. The full report (calibration curves, per-source breakdown, monthly drift) lands in `qa/backtest/`:
+
+```bash
+npm run backtest   # walk-forward backtest across all cached sports
+```
+
 ## Charts are first-class output
 
 `src/components/MiliVisualization.tsx` is a from-scratch SVG chart renderer — no charting library — that draws four chart kinds: grouped bars, donut, single-player radial profiles, and multi-player radar overlays. The model emits a typed visualization payload (a discriminated union over the four kinds) as part of its streamed response, and the client renders it. Light and dark themes supported.
