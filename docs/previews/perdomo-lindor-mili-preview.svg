@@ -1,0 +1,164 @@
+<svg width="1600" height="1080" viewBox="0 0 1600 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="120" y1="40" x2="1480" y2="1040" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B140D"/>
+      <stop offset="1" stop-color="#040704"/>
+    </linearGradient>
+    <linearGradient id="cardGlow" x1="210" y1="150" x2="1390" y2="980" gradientUnits="userSpaceOnUse">
+      <stop stop-color="rgba(196,163,90,0.16)"/>
+      <stop offset="1" stop-color="rgba(74,123,208,0.10)"/>
+    </linearGradient>
+    <filter id="softShadow" x="90" y="40" width="1420" height="980" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="20" stdDeviation="28" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1080" fill="url(#bg)"/>
+  <circle cx="1320" cy="160" r="220" fill="#14311B" opacity="0.28"/>
+  <circle cx="210" cy="920" r="260" fill="#0E2011" opacity="0.34"/>
+
+  <g filter="url(#softShadow)">
+    <rect x="120" y="70" width="1360" height="940" rx="32" fill="#0A120C" fill-opacity="0.78" stroke="#78A064" stroke-opacity="0.12"/>
+    <rect x="138" y="88" width="1324" height="904" rx="26" fill="#FFFFFF" fill-opacity="0.018"/>
+  </g>
+
+  <text x="180" y="142" fill="#C4A35A" font-family="'JetBrains Mono', monospace" font-size="20" letter-spacing="0.12em">MILI PREVIEW</text>
+  <text x="180" y="202" fill="#F5F0E6" font-family="'Playfair Display', Georgia, serif" font-size="44" font-weight="700">Geraldo Perdomo vs Francisco Lindor</text>
+  <text x="180" y="240" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="20">2025 full-season mockup in Mili's dark glass theme • shortstop offensive comparison</text>
+
+  <rect x="180" y="280" width="122" height="36" rx="18" fill="#C4A35A" fill-opacity="0.14" stroke="#C4A35A" stroke-opacity="0.3"/>
+  <text x="241" y="303" text-anchor="middle" fill="#E9D7A9" font-family="'JetBrains Mono', monospace" font-size="14">2025 SAMPLE</text>
+  <rect x="318" y="280" width="170" height="36" rx="18" fill="#4A7BD0" fill-opacity="0.12" stroke="#4A7BD0" stroke-opacity="0.3"/>
+  <text x="403" y="303" text-anchor="middle" fill="#BFD4FF" font-family="'JetBrains Mono', monospace" font-size="14">STATCAST + MLB</text>
+
+  <g>
+    <rect x="180" y="346" width="390" height="176" rx="24" fill="#101A12" fill-opacity="0.92" stroke="#78A064" stroke-opacity="0.10"/>
+    <circle cx="238" cy="404" r="28" fill="#C4A35A" fill-opacity="0.18" stroke="#C4A35A" stroke-opacity="0.38"/>
+    <text x="238" y="411" text-anchor="middle" fill="#F5F0E6" font-family="'JetBrains Mono', monospace" font-size="18" font-weight="700">GP</text>
+    <text x="280" y="394" fill="#F5F0E6" font-family="'Playfair Display', Georgia, serif" font-size="30" font-weight="700">Geraldo Perdomo</text>
+    <text x="280" y="420" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="16">Diamondbacks • SS • age-26 season</text>
+    <text x="180" y="460" fill="#C4A35A" font-family="'JetBrains Mono', monospace" font-size="15">Slash</text>
+    <text x="240" y="460" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700">.290 / .389 / .462</text>
+    <text x="180" y="494" fill="#C4A35A" font-family="'JetBrains Mono', monospace" font-size="15">Impact</text>
+    <text x="240" y="494" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700">20 HR • 100 RBI • 27 SB</text>
+    <text x="180" y="528" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="15">Strengths: on-base shape, xBA, contact decisions</text>
+  </g>
+
+  <g>
+    <rect x="1030" y="346" width="390" height="176" rx="24" fill="#101A12" fill-opacity="0.92" stroke="#78A064" stroke-opacity="0.10"/>
+    <circle cx="1088" cy="404" r="28" fill="#4A7BD0" fill-opacity="0.20" stroke="#4A7BD0" stroke-opacity="0.38"/>
+    <text x="1088" y="411" text-anchor="middle" fill="#F5F0E6" font-family="'JetBrains Mono', monospace" font-size="18" font-weight="700">FL</text>
+    <text x="1130" y="394" fill="#F5F0E6" font-family="'Playfair Display', Georgia, serif" font-size="30" font-weight="700">Francisco Lindor</text>
+    <text x="1130" y="420" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="16">Mets • SS • age-31 season</text>
+    <text x="1030" y="460" fill="#4A7BD0" font-family="'JetBrains Mono', monospace" font-size="15">Slash</text>
+    <text x="1090" y="460" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700">.267 / .346 / .466</text>
+    <text x="1030" y="494" fill="#4A7BD0" font-family="'JetBrains Mono', monospace" font-size="15">Impact</text>
+    <text x="1090" y="494" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="17" font-weight="700">31 HR • 117 R • 31 SB</text>
+    <text x="1030" y="528" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="15">Strengths: power shape, sprint, overall thump</text>
+  </g>
+
+  <g>
+    <rect x="595" y="330" width="370" height="372" rx="28" fill="#0F1710" fill-opacity="0.96" stroke="#78A064" stroke-opacity="0.08"/>
+    <text x="780" y="372" text-anchor="middle" fill="#F5F0E6" font-family="'Playfair Display', Georgia, serif" font-size="26" font-weight="700">Statcast Percentile Radar</text>
+    <text x="780" y="398" text-anchor="middle" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="14">This is the style Mili would render in-chat</text>
+
+    <polygon points="780.0,427.5 813.2,443.5 821.4,479.5 798.4,508.3 761.6,508.3 738.6,479.5 746.8,443.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <polygon points="780.0,385.0 846.5,417.0 862.9,488.9 816.9,546.6 743.1,546.6 697.1,488.9 713.5,417.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <polygon points="780.0,342.5 879.7,390.5 904.3,498.4 835.3,584.9 724.7,584.9 655.7,498.4 680.3,390.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <polygon points="780.0,300.0 912.9,364.0 945.7,507.8 853.8,623.2 706.2,623.2 614.3,507.8 647.1,364.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+    <line x1="780" y1="470" x2="780" y2="300" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="912.9" y2="364.0" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="945.7" y2="507.8" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="853.8" y2="623.2" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="706.2" y2="623.2" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="614.3" y2="507.8" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <line x1="780" y1="470" x2="647.1" y2="364.0" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+    <polygon points="780.0,323.8 900.9,373.5 864.5,489.3 788.1,486.8 761.6,508.3 768.4,472.6 721.5,423.4" fill="#C4A35A" fill-opacity="0.20" stroke="#C4A35A" stroke-width="3"/>
+    <polygon points="780.0,339.1 867.7,400.0 896.0,496.5 819.8,552.7 745.3,542.0 677.2,493.5 660.4,374.6" fill="#4A7BD0" fill-opacity="0.18" stroke="#4A7BD0" stroke-width="3"/>
+
+    <circle cx="780.0" cy="323.8" r="5" fill="#C4A35A"/>
+    <circle cx="900.9" cy="373.5" r="5" fill="#C4A35A"/>
+    <circle cx="864.5" cy="489.3" r="5" fill="#C4A35A"/>
+    <circle cx="788.1" cy="486.8" r="5" fill="#C4A35A"/>
+    <circle cx="761.6" cy="508.3" r="5" fill="#C4A35A"/>
+    <circle cx="768.4" cy="472.6" r="5" fill="#C4A35A"/>
+    <circle cx="721.5" cy="423.4" r="5" fill="#C4A35A"/>
+
+    <circle cx="780.0" cy="339.1" r="5" fill="#4A7BD0"/>
+    <circle cx="867.7" cy="400.0" r="5" fill="#4A7BD0"/>
+    <circle cx="896.0" cy="496.5" r="5" fill="#4A7BD0"/>
+    <circle cx="819.8" cy="552.7" r="5" fill="#4A7BD0"/>
+    <circle cx="745.3" cy="542.0" r="5" fill="#4A7BD0"/>
+    <circle cx="677.2" cy="493.5" r="5" fill="#4A7BD0"/>
+    <circle cx="660.4" cy="374.6" r="5" fill="#4A7BD0"/>
+
+    <text x="780" y="258" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">xwOBA</text>
+    <text x="945.7" y="338" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">xBA</text>
+    <text x="986.7" y="518" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">xSLG</text>
+    <text x="872" y="662" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">Hard Hit</text>
+    <text x="688" y="662" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">Barrel</text>
+    <text x="573.3" y="518" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">Bat Speed</text>
+    <text x="614.3" y="338" text-anchor="middle" fill="#A7B0A2" font-family="'JetBrains Mono', monospace" font-size="13">Sprint</text>
+
+    <g>
+      <rect x="654" y="648" width="110" height="30" rx="15" fill="#C4A35A" fill-opacity="0.14"/>
+      <circle cx="672" cy="663" r="5" fill="#C4A35A"/>
+      <text x="710" y="668" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="14">Perdomo</text>
+      <rect x="790" y="648" width="104" height="30" rx="15" fill="#4A7BD0" fill-opacity="0.14"/>
+      <circle cx="808" cy="663" r="5" fill="#4A7BD0"/>
+      <text x="843" y="668" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="14">Lindor</text>
+    </g>
+  </g>
+
+  <g>
+    <rect x="180" y="570" width="1240" height="344" rx="28" fill="#0F1710" fill-opacity="0.94" stroke="#78A064" stroke-opacity="0.08"/>
+    <text x="220" y="620" fill="#F5F0E6" font-family="'Playfair Display', Georgia, serif" font-size="28" font-weight="700">Production Lenses</text>
+    <text x="220" y="648" fill="#A7B0A2" font-family="Inter, system-ui, sans-serif" font-size="15">Gold favors Perdomo, blue favors Lindor. Bars are normalized within each category.</text>
+
+    <g font-family="'JetBrains Mono', monospace" font-size="14">
+      <text x="220" y="714" fill="#A7B0A2">AVG</text>
+      <rect x="300" y="695" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="300" y="695" width="220" height="14" rx="7" fill="#C4A35A"/>
+      <text x="532" y="707" fill="#F5F0E6">.290</text>
+      <rect x="880" y="695" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="897" y="695" width="203" height="14" rx="7" fill="#4A7BD0"/>
+      <text x="1114" y="707" fill="#F5F0E6">.267</text>
+
+      <text x="220" y="770" fill="#A7B0A2">OBP</text>
+      <rect x="300" y="751" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="300" y="751" width="220" height="14" rx="7" fill="#C4A35A"/>
+      <text x="532" y="763" fill="#F5F0E6">.389</text>
+      <rect x="880" y="751" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="904" y="751" width="196" height="14" rx="7" fill="#4A7BD0"/>
+      <text x="1114" y="763" fill="#F5F0E6">.346</text>
+
+      <text x="220" y="826" fill="#A7B0A2">SLG</text>
+      <rect x="300" y="807" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="301" y="807" width="218" height="14" rx="7" fill="#C4A35A"/>
+      <text x="532" y="819" fill="#F5F0E6">.462</text>
+      <rect x="880" y="807" width="220" height="14" rx="7" fill="#1A241B"/>
+      <rect x="880" y="807" width="220" height="14" rx="7" fill="#4A7BD0"/>
+      <text x="1114" y="819" fill="#F5F0E6">.466</text>
+
+      <text x="700" y="714" fill="#A7B0A2">HR</text>
+      <rect x="760" y="695" width="92" height="14" rx="7" fill="#1A241B"/>
+      <rect x="760" y="695" width="60" height="14" rx="7" fill="#C4A35A"/>
+      <text x="830" y="707" fill="#F5F0E6">20</text>
+      <text x="1180" y="714" fill="#A7B0A2">SB</text>
+      <rect x="1240" y="695" width="92" height="14" rx="7" fill="#1A241B"/>
+      <rect x="1240" y="695" width="80" height="14" rx="7" fill="#4A7BD0"/>
+      <text x="1342" y="707" fill="#F5F0E6">31</text>
+    </g>
+
+    <line x1="700" y1="680" x2="700" y2="860" stroke="#FFFFFF" stroke-opacity="0.06"/>
+
+    <rect x="220" y="858" width="1160" height="34" rx="17" fill="#0B120C" stroke="#78A064" stroke-opacity="0.08"/>
+    <text x="800" y="880" text-anchor="middle" fill="#F5F0E6" font-family="Inter, system-ui, sans-serif" font-size="16">
+      Perdomo looks more on-base and contact-driven; Lindor brings the stronger power-speed star shape.
+    </text>
+  </g>
+
+  <text x="180" y="968" fill="#869080" font-family="'JetBrains Mono', monospace" font-size="12">Data used for this preview: 2025 MLB regular season slash/HR/SB lines and 2025 Baseball Savant percentile profiles.</text>
+</svg>
