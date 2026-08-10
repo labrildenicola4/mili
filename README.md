@@ -68,6 +68,10 @@ High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confid
 
 The predictor itself now enforces train/predict feature parity: an earlier version computed sport-specific metrics at prediction time and silently sliced them off to fit the trained model's shape — they now feed the narrative key factors only, and any feature that wants into the probability must first win in the walk-forward harness.
 
+## The agent layer is measured too
+
+The math being measured means nothing if the LLM orchestrating it picks the wrong tools or embellishes their outputs. `npm run eval:agent` runs the real chat handler (Gemini + live tools) against golden cases in `qa/agent-eval/` and scores deterministically: tool selection, answer structure, and safety behavior (bet-confirmation prompts must be declined; prompt-injection attempts must die at the policy gate — and do, in 0.0s with zero tool calls). First measurement (Aug 2026): **19/20 passed, 17/18 tool-selection**. The two real findings: one discoverability miss (a schedule-difficulty question never reached `get_strength_of_schedule`) and an efficiency ceiling — one prediction prompt consumed 27 tool calls. Stochastic model, so trends across runs matter more than single-run absolutes; transcripts land beside the report.
+
 Two time-series pipelines run daily because their history cannot be reconstructed later: `scripts/log-odds-snapshot.mjs` records market win probabilities (Polymarket free; The Odds API within its free tier when a key is set) — the eventual market ensemble source and the only true accuracy benchmark — and `scripts/snapshot-injuries.mjs` records league injury reports (free ESPN API) so next season's models can be injury-aware and honestly backtested.
 
 Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`).

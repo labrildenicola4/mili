@@ -41,6 +41,7 @@
     "backtest": "tsup && node scripts/run-backtest.mjs",
     "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
     "test": "tsup && node --test scripts/tests/*.test.mjs",
+    "eval:agent": "tsup && node scripts/run-agent-eval.mjs",
     "clean": "rm -rf dist .next"
   },
   "peerDependencies": {

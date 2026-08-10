@@ -10,3 +10,5 @@ next-env.d.ts
 .env*.local
 tmp/
 qa/backtest/*.json
+qa/agent-eval/transcripts-*.jsonl
+qa/backfill/cron.log
