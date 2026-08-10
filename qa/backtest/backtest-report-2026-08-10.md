@@ -18,11 +18,14 @@
 | NBA | 649 | 69.2% | 56.0% | +13.2 pts | 0.1974 | 0.200 | good |
 | MLB | 2268 | 54.2% | 53.2% | +1.1 pts | 0.2493 | -0.001 | acceptable |
 | MLB (pitcher-adjusted) | 2268 | 54.1% | 53.2% | +0.9 pts | 0.2489 | 0.001 | acceptable |
-| MLB (pitcher-lean) | 2268 | 53.7% | 53.2% | +0.5 pts | 0.2489 | 0.001 | acceptable |
+| MLB (vs-rotation) | 2268 | 54.2% | 53.2% | +1.1 pts | 0.2489 | 0.001 | acceptable |
+| MLB (vs-rotation-lean) | 2268 | 53.5% | 53.2% | +0.3 pts | 0.2492 | -0.000 | acceptable |
 | NHL | 580 | 57.9% | 52.2% | +5.7 pts | 0.2445 | 0.021 | acceptable |
 | NCAA Basketball | 1709 | 65.2% | 59.8% | +5.4 pts | 0.2145 | 0.102 | acceptable |
-| College Football | 1306 | 69.7% | 63.8% | +5.9 pts | 0.1952 | 0.195 | good |
-| NFL | 772 | 65.2% | 54.9% | +10.2 pts | 0.2236 | 0.094 | acceptable |
+| College Football | 1306 | 69.7% | 63.8% | +5.9 pts | 0.1945 | 0.198 | good |
+| College Football (raw multi-season elo) | 1306 | 69.7% | 63.8% | +5.9 pts | 0.1952 | 0.195 | good |
+| NFL | 772 | 65.0% | 54.9% | +10.1 pts | 0.2215 | 0.102 | acceptable |
+| NFL (raw multi-season elo) | 772 | 65.2% | 54.9% | +10.2 pts | 0.2236 | 0.094 | acceptable |
 
 *Home-pick baseline = the home team's win rate over the graded games (what "always
 pick home" scores). Brier: 0 is perfect, 0.25 is a coin flip. Brier skill > 0 beats
@@ -87,7 +90,7 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Elo | 2268 | 54.2% (1230-1038) | 52.5%–56.0% | 0.2493 | -0.001 | 0.6921 | 3.03% |
-| Regression | 2218 | 52.3% (1160-1058) | 50.6%–54.0% | 0.2530 | -0.016 | 0.7004 | 4.07% |
+| Regression | 2218 | 52.3% (1160-1058) | 51.1%–54.5% | 0.2530 | -0.016 | 0.7004 | 4.07% |
 | **Ensemble** | 2268 | 54.2% (1230-1038) | 52.5%–56.0% | 0.2493 | -0.001 | 0.6921 | 3.03% |
 | Home-rate baseline | 2268 | 52.8% (1198-1070) | 51.1%–54.5% | 0.2495 | -0.002 | 0.6921 | 0.96% |
 
@@ -181,9 +184,9 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | 2026-07 | 371 | 53.9% | 0.2464 |
 | 2026-08 | 124 | 61.3% | 0.2397 |
 
-## MLB (pitcher-lean)
+## MLB (vs-rotation)
 
-- Variant config: features [eloDiff, pitcherFipDiff], blend elo=0.4/reg=0.35
+- Variant config: features [eloDiff, momentumDiff, marginDiff, pythLuckDiff, pitcherVsRotationDiff], blend elo=0.4/reg=0.35
 - Games in dataset: 2374 (replayed 2372, skipped 2 score-less)
 - Graded: 2268 — warm-up excluded 81 (either team under 5 prior games), tied finals excluded 23
 - Home win rate (graded window basis): 53.2%
@@ -191,29 +194,29 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 
 | Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Elo | 2268 | 54.2% (1230-1038) | 52.5%–56.0% | 0.2493 | -0.001 | 0.6921 | 3.03% |
-| Regression | 2218 | 52.3% (1160-1058) | 50.6%–54.0% | 0.2510 | -0.008 | 0.6953 | 2.68% |
-| **Ensemble** | 2268 | 53.7% (1217-1051) | 51.9%–55.4% | 0.2489 | 0.001 | 0.6911 | 2.20% |
+| Elo | 2268 | 54.2% (1230-1038) | 51.1%–54.5% | 0.2493 | -0.001 | 0.6921 | 3.03% |
+| Regression | 2218 | 52.3% (1159-1059) | 51.1%–54.5% | 0.2539 | -0.020 | 0.7043 | 4.37% |
+| **Ensemble** | 2268 | 54.2% (1230-1038) | 51.1%–54.5% | 0.2489 | 0.001 | 0.6912 | 2.29% |
 | Home-rate baseline | 2268 | 52.8% (1198-1070) | 51.1%–54.5% | 0.2495 | -0.002 | 0.6921 | 0.96% |
 
 ### Calibration (ensemble)
 
 | Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
 | --- | --- | --- | --- | --- |
-| 30%–40% | 48 | 37.9% | 31.3% | 6.6% |
-| 40%–50% | 621 | 46.5% | 50.4% | 3.9% |
-| 50%–60% | 1315 | 54.7% | 54.4% | 0.3% |
-| 60%–70% | 270 | 62.7% | 56.7% | 6.1% |
-| 70%–80% | 14 | 72.6% | 57.1% | 15.5% |
+| 30%–40% | 72 | 37.8% | 33.3% | 4.5% |
+| 40%–50% | 578 | 46.3% | 49.8% | 3.5% |
+| 50%–60% | 1302 | 54.6% | 54.9% | 0.3% |
+| 60%–70% | 298 | 63.1% | 55.7% | 7.4% |
+| 70%–80% | 18 | 73.4% | 61.1% | 12.3% |
 
 ### Accuracy by pick confidence (ensemble)
 
 | Confidence | n | Accuracy | Avg confidence |
 | --- | --- | --- | --- |
-| 50%–55% | 1174 | 51.8% | 52.5% |
-| 55%–65% | 1031 | 55.7% | 58.4% |
-| 65%–75% | 60 | 56.7% | 67.6% |
-| 75%–100% | 3 | 33.3% | 76.4% |
+| 50%–55% | 1142 | 52.4% | 52.4% |
+| 55%–65% | 1031 | 56.4% | 58.6% |
+| 65%–75% | 91 | 53.8% | 67.7% |
+| 75%–100% | 4 | 50.0% | 78.2% |
 
 ### By month (ensemble)
 
@@ -223,15 +226,67 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | 2025-06 | 4 | 75.0% | 0.2129 |
 | 2025-07 | 27 | 44.4% | 0.2549 |
 | 2025-08 | 15 | 40.0% | 0.2657 |
-| 2025-09 | 15 | 46.7% | 0.2746 |
-| 2025-10 | 1 | 0.0% | 0.3215 |
-| 2026-02 | 124 | 42.7% | 0.2581 |
-| 2026-03 | 380 | 58.2% | 0.2464 |
-| 2026-04 | 392 | 53.1% | 0.2498 |
-| 2026-05 | 419 | 55.4% | 0.2448 |
-| 2026-06 | 394 | 51.3% | 0.2540 |
-| 2026-07 | 371 | 52.3% | 0.2480 |
-| 2026-08 | 124 | 62.9% | 0.2392 |
+| 2025-09 | 15 | 46.7% | 0.2935 |
+| 2025-10 | 1 | 0.0% | 0.3832 |
+| 2026-02 | 124 | 54.8% | 0.2565 |
+| 2026-03 | 380 | 56.6% | 0.2476 |
+| 2026-04 | 392 | 53.1% | 0.2495 |
+| 2026-05 | 419 | 56.1% | 0.2452 |
+| 2026-06 | 394 | 49.7% | 0.2538 |
+| 2026-07 | 371 | 55.3% | 0.2463 |
+| 2026-08 | 124 | 59.7% | 0.2397 |
+
+## MLB (vs-rotation-lean)
+
+- Variant config: features [eloDiff, pitcherVsRotationDiff], blend elo=0.4/reg=0.35
+- Games in dataset: 2374 (replayed 2372, skipped 2 score-less)
+- Graded: 2268 — warm-up excluded 81 (either team under 5 prior games), tied finals excluded 23
+- Home win rate (graded window basis): 53.2%
+- Regression: 45 refits over 2289 training rows; active for 2218/2268 graded games
+
+| Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Elo | 2268 | 54.2% (1230-1038) | 52.5%–56.0% | 0.2493 | -0.001 | 0.6921 | 3.03% |
+| Regression | 2218 | 52.2% (1157-1061) | 51.1%–54.5% | 0.2519 | -0.012 | 0.6975 | 3.40% |
+| **Ensemble** | 2268 | 53.5% (1213-1055) | 51.1%–54.5% | 0.2492 | -0.000 | 0.6916 | 2.18% |
+| Home-rate baseline | 2268 | 52.8% (1198-1070) | 51.1%–54.5% | 0.2495 | -0.002 | 0.6921 | 0.96% |
+
+### Calibration (ensemble)
+
+| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
+| --- | --- | --- | --- | --- |
+| 30%–40% | 47 | 37.8% | 36.2% | 1.7% |
+| 40%–50% | 622 | 46.4% | 50.3% | 3.9% |
+| 50%–60% | 1323 | 54.7% | 53.9% | 0.8% |
+| 60%–70% | 262 | 63.0% | 59.2% | 3.8% |
+| 70%–80% | 14 | 72.5% | 42.9% | 29.7% |
+
+### Accuracy by pick confidence (ensemble)
+
+| Confidence | n | Accuracy | Avg confidence |
+| --- | --- | --- | --- |
+| 50%–55% | 1182 | 51.2% | 52.5% |
+| 55%–65% | 1019 | 56.0% | 58.4% |
+| 65%–75% | 63 | 55.6% | 67.4% |
+| 75%–100% | 4 | 50.0% | 76.3% |
+
+### By month (ensemble)
+
+| Month | n | Accuracy | Brier |
+| --- | --- | --- | --- |
+| 2025-04 | 2 | 50.0% | 0.2376 |
+| 2025-06 | 4 | 75.0% | 0.2129 |
+| 2025-07 | 27 | 44.4% | 0.2549 |
+| 2025-08 | 15 | 40.0% | 0.2657 |
+| 2025-09 | 15 | 33.3% | 0.2972 |
+| 2025-10 | 1 | 0.0% | 0.3036 |
+| 2026-02 | 124 | 41.9% | 0.2586 |
+| 2026-03 | 380 | 58.4% | 0.2465 |
+| 2026-04 | 392 | 54.3% | 0.2492 |
+| 2026-05 | 419 | 54.7% | 0.2452 |
+| 2026-06 | 394 | 50.3% | 0.2545 |
+| 2026-07 | 371 | 52.3% | 0.2481 |
+| 2026-08 | 124 | 62.9% | 0.2393 |
 
 ## NHL
 
@@ -333,6 +388,59 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 
 | Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Elo | 1306 | 68.5% (895-411) | 66.4%–70.6% | 0.1967 | 0.188 | 0.5745 | 3.45% |
+| Regression | 1256 | 69.3% (870-386) | 67.1%–71.4% | 0.1968 | 0.188 | 0.5743 | 2.08% |
+| **Ensemble** | 1306 | 69.7% (910-396) | 67.6%–71.8% | 0.1945 | 0.198 | 0.5689 | 1.66% |
+| Home-rate baseline | 1306 | 58.7% (767-539) | 56.5%–61.0% | 0.2471 | -0.019 | 0.6880 | 6.69% |
+
+### Calibration (ensemble)
+
+| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
+| --- | --- | --- | --- | --- |
+| 0%–10% | 5 | 5.8% | 0.0% | 5.8% |
+| 10%–20% | 32 | 16.8% | 15.6% | 1.2% |
+| 20%–30% | 79 | 25.8% | 21.5% | 4.2% |
+| 30%–40% | 132 | 35.1% | 34.8% | 0.3% |
+| 40%–50% | 183 | 45.3% | 41.5% | 3.8% |
+| 50%–60% | 228 | 55.0% | 54.8% | 0.2% |
+| 60%–70% | 222 | 64.9% | 65.3% | 0.4% |
+| 70%–80% | 210 | 74.6% | 75.2% | 0.6% |
+| 80%–90% | 162 | 85.3% | 87.7% | 2.4% |
+| 90%–100% | 53 | 93.0% | 100.0% | 7.0% |
+
+### Accuracy by pick confidence (ensemble)
+
+| Confidence | n | Accuracy | Avg confidence |
+| --- | --- | --- | --- |
+| 50%–55% | 213 | 53.1% | 52.4% |
+| 55%–65% | 381 | 61.4% | 60.0% |
+| 65%–75% | 337 | 69.4% | 69.9% |
+| 75%–100% | 375 | 87.7% | 83.7% |
+
+### By month (ensemble)
+
+| Month | n | Accuracy | Brier |
+| --- | --- | --- | --- |
+| 2024-10 | 175 | 68.6% | 0.2022 |
+| 2024-11 | 262 | 66.4% | 0.2056 |
+| 2024-12 | 57 | 66.7% | 0.2164 |
+| 2025-01 | 11 | 72.7% | 0.1987 |
+| 2025-08 | 46 | 69.6% | 0.2231 |
+| 2025-09 | 194 | 73.7% | 0.1824 |
+| 2025-10 | 225 | 73.8% | 0.1801 |
+| 2025-11 | 280 | 71.8% | 0.1826 |
+| 2025-12 | 45 | 42.2% | 0.2429 |
+| 2026-01 | 11 | 81.8% | 0.1815 |
+
+## College Football (raw multi-season elo)
+
+- Games in dataset: 1853 (replayed 1853, skipped 0 score-less)
+- Graded: 1306 — warm-up excluded 547 (either team under 5 prior games)
+- Home win rate (graded window basis): 63.8%
+- Regression: 26 refits over 1306 training rows; active for 1256/1306 graded games
+
+| Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | Elo | 1306 | 68.5% (894-412) | 66.3%–70.6% | 0.1972 | 0.186 | 0.5749 | 3.87% |
 | Regression | 1256 | 68.8% (864-392) | 66.6%–70.9% | 0.1973 | 0.185 | 0.5752 | 2.52% |
 | **Ensemble** | 1306 | 69.7% (910-396) | 67.6%–71.8% | 0.1952 | 0.195 | 0.5702 | 1.70% |
@@ -378,6 +486,66 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | 2026-01 | 11 | 81.8% | 0.1819 |
 
 ## NFL
+
+- Games in dataset: 855 (replayed 855, skipped 0 score-less)
+- Graded: 772 — warm-up excluded 82 (either team under 5 prior games), tied finals excluded 1
+- Home win rate (graded window basis): 54.9%
+- Regression: 15 refits over 773 training rows; active for 722/772 graded games
+
+| Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Elo | 772 | 65.5% (506-266) | 62.7%–68.4% | 0.2207 | 0.106 | 0.6330 | 3.95% |
+| Regression | 722 | 65.1% (470-252) | 62.2%–68.0% | 0.2261 | 0.087 | 0.6477 | 5.29% |
+| **Ensemble** | 772 | 65.0% (502-270) | 62.2%–67.8% | 0.2215 | 0.102 | 0.6350 | 3.46% |
+| Home-rate baseline | 772 | 55.2% (426-346) | 52.2%–58.1% | 0.2481 | -0.005 | 0.6893 | 0.47% |
+
+### Calibration (ensemble)
+
+| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
+| --- | --- | --- | --- | --- |
+| 0%–10% | 1 | 7.3% | 100.0% | 92.7% |
+| 10%–20% | 18 | 15.8% | 27.8% | 12.0% |
+| 20%–30% | 46 | 25.3% | 28.3% | 3.0% |
+| 30%–40% | 81 | 35.3% | 34.6% | 0.7% |
+| 40%–50% | 126 | 45.1% | 42.1% | 3.1% |
+| 50%–60% | 147 | 55.3% | 55.1% | 0.2% |
+| 60%–70% | 139 | 64.6% | 66.9% | 2.3% |
+| 70%–80% | 130 | 74.8% | 69.2% | 5.6% |
+| 80%–90% | 74 | 84.2% | 75.7% | 8.5% |
+| 90%–100% | 10 | 92.2% | 100.0% | 7.8% |
+
+### Accuracy by pick confidence (ensemble)
+
+| Confidence | n | Accuracy | Avg confidence |
+| --- | --- | --- | --- |
+| 50%–55% | 133 | 48.9% | 52.4% |
+| 55%–65% | 257 | 62.6% | 59.8% |
+| 65%–75% | 197 | 69.5% | 69.8% |
+| 75%–100% | 185 | 75.1% | 81.7% |
+
+### By month (ensemble)
+
+| Month | n | Accuracy | Brier |
+| --- | --- | --- | --- |
+| 2023-10 | 40 | 57.5% | 0.2293 |
+| 2023-11 | 58 | 67.2% | 0.2163 |
+| 2023-12 | 75 | 60.0% | 0.2333 |
+| 2024-01 | 29 | 62.1% | 0.2568 |
+| 2024-02 | 1 | 0.0% | 0.3434 |
+| 2024-09 | 63 | 57.1% | 0.2573 |
+| 2024-10 | 60 | 63.3% | 0.2191 |
+| 2024-11 | 60 | 75.0% | 0.1940 |
+| 2024-12 | 73 | 75.3% | 0.1684 |
+| 2025-01 | 28 | 60.7% | 0.2650 |
+| 2025-02 | 1 | 100.0% | 0.2343 |
+| 2025-09 | 63 | 69.8% | 0.2013 |
+| 2025-10 | 58 | 62.1% | 0.2446 |
+| 2025-11 | 70 | 65.7% | 0.2236 |
+| 2025-12 | 64 | 62.5% | 0.2224 |
+| 2026-01 | 28 | 64.3% | 0.2196 |
+| 2026-02 | 1 | 100.0% | 0.1697 |
+
+## NFL (raw multi-season elo)
 
 - Games in dataset: 855 (replayed 855, skipped 0 score-less)
 - Graded: 772 — warm-up excluded 82 (either team under 5 prior games), tied finals excluded 1
@@ -449,6 +617,16 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
   (MLB variants add announced probable starters — pre-game knowledge only).
 - Teams are keyed by ESPN id, so the live fuzzy team-name matching layer is not
   measured here.
+
+## Soccer model variants (aggregate over all leagues)
+
+| Variant | Graded | Accuracy | RPS | Log loss | Multiclass Brier |
+| --- | --- | --- | --- | --- | --- |
+| expanding (production) **(best)** | 3493 | 50.2% | 0.2102 | 1.0185 | 0.6101 |
+| decay 0.94 | 3493 | 49.8% | 0.2108 | 1.0198 | 0.6113 |
+| decay + home/away split | 3493 | 48.3% | 0.2149 | 1.0328 | 0.6203 |
+
+Per-league detail below is the best variant by aggregate RPS: **expanding (production)**.
 
 ## Soccer (3-way: home / draw / away)
 

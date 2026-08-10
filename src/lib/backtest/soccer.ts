@@ -44,6 +44,15 @@ export interface SoccerBacktestOptions {
   /** Weight (in matches) of the league-average prior on scoring rates */
   leaguePriorWeight: number;
   maxGoals: number;
+  /**
+   * Exponential recency decay on team goal sums (1 = expanding average, the
+   * production behavior; 0.94 ≈ 11-match half-life). Also softens stale
+   * carryover across a season boundary.
+   */
+  decay: number;
+  /** Use home-specific / away-specific attack & defense rates when a team has
+   *  enough matches on that side (falls back to combined below 3) */
+  homeAwaySplit: boolean;
 }
 
 export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
@@ -54,7 +63,12 @@ export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
   strengthShrinkMatches: 8,
   leaguePriorWeight: 30,
   maxGoals: 10,
+  decay: 1,
+  homeAwaySplit: false,
 };
+
+/** Side-specific rates need this many matches on that side before they engage */
+const SPLIT_MIN_SIDE_MATCHES = 3;
 
 // Cross-league scoring priors (goals per match) used until a league has data
 const PRIOR_HOME_GOALS = 1.5;
@@ -95,7 +109,22 @@ export interface SoccerLeagueResult {
   predictions: SoccerPredictionRecord[];
 }
 
-interface TeamState { matches: number; goalsFor: number; goalsAgainst: number }
+interface TeamState {
+  // Decayed sums (equal to plain sums when decay = 1)
+  matches: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  homeMatches: number;
+  homeGoalsFor: number;
+  homeGoalsAgainst: number;
+  awayMatches: number;
+  awayGoalsFor: number;
+  awayGoalsAgainst: number;
+  /** Real (undecayed) counts — warm-up gating and split thresholds */
+  playedTotal: number;
+  playedHome: number;
+  playedAway: number;
+}
 
 interface GradedPoint3 {
   p: [number, number, number]; // [home, draw, away]
@@ -197,7 +226,12 @@ export function runSoccerBacktest(
   function getTeam(id: string): TeamState {
     let team = teams.get(id);
     if (!team) {
-      team = { matches: 0, goalsFor: 0, goalsAgainst: 0 };
+      team = {
+        matches: 0, goalsFor: 0, goalsAgainst: 0,
+        homeMatches: 0, homeGoalsFor: 0, homeGoalsAgainst: 0,
+        awayMatches: 0, awayGoalsFor: 0, awayGoalsAgainst: 0,
+        playedTotal: 0, playedHome: 0, playedAway: 0,
+      };
       teams.set(id, team);
     }
     return team;
@@ -231,14 +265,44 @@ export function runSoccerBacktest(
       if (state.matches === 0 || avgPerTeam <= 0) return 1;
       const perMatch = (kind === 'attack' ? state.goalsFor : state.goalsAgainst) / state.matches;
       const raw = perMatch / avgPerTeam;
-      const weight = state.matches / (state.matches + options.strengthShrinkMatches);
+      const weight = state.playedTotal / (state.playedTotal + options.strengthShrinkMatches);
+      return 1 + (raw - 1) * weight;
+    }
+
+    // Side-specific multiplier: rates from only that side's matches,
+    // normalized by that side's league average. Falls back to combined when
+    // the side sample is thin.
+    // sideAvg: league goals per match scored by the side in question.
+    function sideStrength(
+      state: TeamState,
+      kind: 'attack' | 'defense',
+      side: 'home' | 'away',
+      sideAvg: number,
+    ): number {
+      const played = side === 'home' ? state.playedHome : state.playedAway;
+      if (!options.homeAwaySplit || played < SPLIT_MIN_SIDE_MATCHES || sideAvg <= 0) {
+        return strength(state, kind);
+      }
+      const matches = side === 'home' ? state.homeMatches : state.awayMatches;
+      const goals = side === 'home'
+        ? (kind === 'attack' ? state.homeGoalsFor : state.homeGoalsAgainst)
+        : (kind === 'attack' ? state.awayGoalsFor : state.awayGoalsAgainst);
+      if (matches <= 0) return strength(state, kind);
+      const raw = (goals / matches) / sideAvg;
+      const weight = played / (played + options.strengthShrinkMatches);
       return 1 + (raw - 1) * weight;
     }
 
     const clamp = (value: number) =>
       Math.min(options.lambdaMax, Math.max(options.lambdaMin, value));
-    const homeLambda = clamp(avgHome * strength(home, 'attack') * strength(away, 'defense'));
-    const awayLambda = clamp(avgAway * strength(away, 'attack') * strength(home, 'defense'));
+    // Home scoring: home team's home attack × away team's on-the-road defense
+    // (goals conceded away are goals scored by home sides → normalize by avgHome)
+    const homeLambda = clamp(avgHome *
+      sideStrength(home, 'attack', 'home', avgHome) *
+      sideStrength(away, 'defense', 'away', avgHome));
+    const awayLambda = clamp(avgAway *
+      sideStrength(away, 'attack', 'away', avgAway) *
+      sideStrength(home, 'defense', 'home', avgAway));
 
     const grid = poissonMatchGrid(homeLambda, awayLambda, options.maxGoals);
     const total = grid.homeWin + grid.draw + grid.awayWin;
@@ -249,8 +313,8 @@ export function runSoccerBacktest(
     const outcome = outcomeOf(fixture.homeScore, fixture.awayScore);
     const graded =
       leagueMatches >= options.minLeagueMatches &&
-      home.matches >= options.minPriorMatches &&
-      away.matches >= options.minPriorMatches;
+      home.playedTotal >= options.minPriorMatches &&
+      away.playedTotal >= options.minPriorMatches;
 
     predictions.push({
       fixtureId: fixture.fixtureId,
@@ -282,12 +346,27 @@ export function runSoccerBacktest(
     }
 
     // ---- Update state ----
-    home.matches++;
-    away.matches++;
-    home.goalsFor += fixture.homeScore;
-    home.goalsAgainst += fixture.awayScore;
-    away.goalsFor += fixture.awayScore;
-    away.goalsAgainst += fixture.homeScore;
+    // Decayed accumulation (identical to plain sums when decay = 1); side
+    // sums decay on that side's matches only.
+    const decay = options.decay;
+    home.matches = decay * home.matches + 1;
+    home.goalsFor = decay * home.goalsFor + fixture.homeScore;
+    home.goalsAgainst = decay * home.goalsAgainst + fixture.awayScore;
+    home.homeMatches = decay * home.homeMatches + 1;
+    home.homeGoalsFor = decay * home.homeGoalsFor + fixture.homeScore;
+    home.homeGoalsAgainst = decay * home.homeGoalsAgainst + fixture.awayScore;
+    home.playedTotal++;
+    home.playedHome++;
+
+    away.matches = decay * away.matches + 1;
+    away.goalsFor = decay * away.goalsFor + fixture.awayScore;
+    away.goalsAgainst = decay * away.goalsAgainst + fixture.homeScore;
+    away.awayMatches = decay * away.awayMatches + 1;
+    away.awayGoalsFor = decay * away.awayGoalsFor + fixture.awayScore;
+    away.awayGoalsAgainst = decay * away.awayGoalsAgainst + fixture.homeScore;
+    away.playedTotal++;
+    away.playedAway++;
+
     leagueMatches++;
     leagueHomeGoals += fixture.homeScore;
     leagueAwayGoals += fixture.awayScore;

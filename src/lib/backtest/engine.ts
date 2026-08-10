@@ -75,6 +75,11 @@ interface TeamState {
   pf: number;
   pa: number;
   marginSum: number;
+  lastGameDate: string;    // for offseason-gap detection
+}
+
+function daysBetween(fromISO: string, toISO: string): number {
+  return Math.round((Date.parse(toISO) - Date.parse(fromISO)) / 86_400_000);
 }
 
 /** Elo change over the trailing window, as getEloRatings computes recentForm */
@@ -112,6 +117,7 @@ export function runWalkForwardBacktest(
     minPriorGames: optionOverrides?.minPriorGames ?? DEFAULT_OPTIONS.minPriorGames,
     regression: { ...DEFAULT_OPTIONS.regression, ...optionOverrides?.regression },
     ensembleWeights: optionOverrides?.ensembleWeights,
+    seasonRegression: optionOverrides?.seasonRegression,
   };
   // Ensemble mirrors production: per-sport measured weights unless overridden
   const prodWeights = getSourceWeights(sport);
@@ -129,10 +135,19 @@ export function runWalkForwardBacktest(
     const key = (id && String(id).trim()) || `name:${name.trim().toLowerCase()}`;
     let team = teams.get(key);
     if (!team) {
-      team = { name, elo: BASE_ELO, eloHistory: [], gamesPlayed: 0, wins: 0, pf: 0, pa: 0, marginSum: 0 };
+      team = { name, elo: BASE_ELO, eloHistory: [], gamesPlayed: 0, wins: 0, pf: 0, pa: 0, marginSum: 0, lastGameDate: '' };
       teams.set(key, team);
     }
     return team;
+  }
+
+  const seasonRegression = options.seasonRegression;
+  /** Regress a team toward 1500 across an offseason gap (before predicting) */
+  function applySeasonRegression(team: TeamState, gameDate: string): void {
+    if (!seasonRegression?.enabled || !team.lastGameDate) return;
+    if (daysBetween(team.lastGameDate, gameDate) <= seasonRegression.gapDays) return;
+    team.elo = seasonRegression.retain * team.elo + (1 - seasonRegression.retain) * BASE_ELO;
+    team.eloHistory = []; // recent form does not survive an offseason
   }
 
   // Regression state: rows accumulate as the walk advances; the model refits
@@ -170,6 +185,8 @@ export function runWalkForwardBacktest(
 
     const home = getTeam(game.homeTeamId, game.homeTeamName);
     const away = getTeam(game.awayTeamId, game.awayTeamName);
+    applySeasonRegression(home, game.date);
+    applySeasonRegression(away, game.date);
     const neutral = game.neutralSite === true;
     const advantage = neutral ? 0 : homeAdv;
 
@@ -293,6 +310,8 @@ export function runWalkForwardBacktest(
     away.pf += awayScore; away.pa += homeScore;
     home.marginSum += homeScore - awayScore;
     away.marginSum += awayScore - homeScore;
+    home.lastGameDate = game.date;
+    away.lastGameDate = game.date;
 
     counts.replayed++;
     if (!tie) {

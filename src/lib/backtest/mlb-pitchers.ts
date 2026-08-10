@@ -110,8 +110,20 @@ export interface PitcherProviderDiagnostics {
   gamesWithoutFeature: number;
 }
 
+/** Trailing announced starters considered a team's "usual rotation" */
+const ROTATION_WINDOW = 15;
+/** Minimum recorded prior starts before the vs-rotation feature activates */
+const ROTATION_MIN_STARTS = 5;
+
 /**
- * Builds a per-game extras provider for the backtest CLI.
+ * Builds a per-game extras provider for the backtest CLI. Two features:
+ *
+ * - pitcherFipDiff: starter quality vs LEAGUE average (measured Aug 2026:
+ *   ~no lift — team Elo already prices rotation strength).
+ * - pitcherVsRotationDiff: starter quality vs the team's OWN recent rotation
+ *   (trailing 15 announced starters) — the deviation Elo has NOT priced:
+ *   "ace day vs bullpen day" relative to what this team usually runs out.
+ *   Neutral (0) until both teams have 5 recorded prior starts.
  *
  * ESPN caches nicknames ("Rays"); the MLB Stats API uses full names
  * ("Tampa Bay Rays") — resolved by suffix match. Doubleheaders (same date,
@@ -164,6 +176,35 @@ export function buildPitcherFeatureProvider(
     byDateHome.set(key, list);
   }
 
+  // Rotation history: consume the full probables timeline (not just matched
+  // ESPN games) strictly before each prediction date, recording each team's
+  // announced starters in order.
+  const probablesTimeline = [...probables].sort((a, b) => a.date.localeCompare(b.date));
+  let timelineCursor = 0;
+  const rotationByTeam = new Map<number, number[]>();
+  function recordStarter(teamId: number | null, pitcherId: number | null): void {
+    if (teamId == null || pitcherId == null) return;
+    const list = rotationByTeam.get(teamId) || [];
+    list.push(pitcherId);
+    if (list.length > ROTATION_WINDOW) list.shift();
+    rotationByTeam.set(teamId, list);
+  }
+  function advanceRotation(date: string): void {
+    while (timelineCursor < probablesTimeline.length && probablesTimeline[timelineCursor].date < date) {
+      const p = probablesTimeline[timelineCursor++];
+      recordStarter(p.homeTeamId, p.homeProbId);
+      recordStarter(p.awayTeamId, p.awayProbId);
+    }
+  }
+  /** Mean current quality of the team's recent announced starters */
+  function rotationBaseline(teamId: number): number | null {
+    const list = rotationByTeam.get(teamId) || [];
+    if (list.length < ROTATION_MIN_STARTS) return null;
+    let sum = 0;
+    for (const id of list) sum += tracker.quality(id);
+    return sum / list.length;
+  }
+
   let lastDate = '';
   let withFeature = 0;
   let withoutFeature = 0;
@@ -177,6 +218,7 @@ export function buildPitcherFeatureProvider(
     }
     lastDate = game.date;
     tracker.advanceTo(game.date);
+    advanceRotation(game.date);
 
     const homeMlbId = resolveTeam(game.homeTeamName);
     if (homeMlbId == null) {
@@ -198,9 +240,22 @@ export function buildPitcherFeatureProvider(
     }
 
     withFeature++;
+    const homeQuality = tracker.quality(probable.homeProbId);
+    const awayQuality = tracker.quality(probable.awayProbId);
+
+    // Deviation from each team's usual rotation; neutral until both sides
+    // have enough recorded starts to define "usual"
+    let pitcherVsRotationDiff = 0;
+    const awayMlbId = probable.awayTeamId;
+    const homeBaseline = rotationBaseline(homeMlbId);
+    const awayBaseline = awayMlbId != null ? rotationBaseline(awayMlbId) : null;
+    if (homeBaseline != null && awayBaseline != null) {
+      pitcherVsRotationDiff = (homeQuality - homeBaseline) - (awayQuality - awayBaseline);
+    }
+
     return {
-      pitcherFipDiff:
-        tracker.quality(probable.homeProbId) - tracker.quality(probable.awayProbId),
+      pitcherFipDiff: homeQuality - awayQuality,
+      pitcherVsRotationDiff,
     };
   }
 

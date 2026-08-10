@@ -179,8 +179,11 @@ async function runMlb(supabase, games, options) {
     (diag.espnTeamsUnmatched.length ? `; unmatched teams: ${diag.espnTeamsUnmatched.join(', ')}` : '') + '. ');
 
   const pitcherVariants = [
+    // vs LEAGUE average (measured Aug 2026: ~flat — Elo prices rotations)
     { variant: 'pitcher-adjusted', features: [...BASE_FEATURE_NAMES, 'pitcherFipDiff'] },
-    { variant: 'pitcher-lean', features: ['eloDiff', 'pitcherFipDiff'] },
+    // vs the team's OWN rotation — the deviation Elo has NOT priced
+    { variant: 'vs-rotation', features: [...BASE_FEATURE_NAMES, 'pitcherVsRotationDiff'] },
+    { variant: 'vs-rotation-lean', features: ['eloDiff', 'pitcherVsRotationDiff'] },
   ];
   for (const { variant, features } of pitcherVariants) {
     const result = runWalkForwardBacktest('mlb', enriched, {
@@ -193,6 +196,31 @@ async function runMlb(supabase, games, options) {
   }
   return results;
 }
+
+// Offseason Elo regression toward 1500 (retain 0.75, FiveThirtyEight-style).
+// Measured Aug 2026 on the multi-season NFL/CFB history: better Brier and
+// skill at equal accuracy (NFL 0.2215 vs 0.2236; CFB 0.1945 vs 0.1952), so
+// it is the football DEFAULT here; the raw-carryover run stays as the
+// comparison variant.
+const SEASON_REGRESSION = { enabled: true, gapDays: 60, retain: 0.75 };
+
+function runFootball(sport, games, options) {
+  const regressed = runWalkForwardBacktest(sport, games, {
+    ...options,
+    seasonRegression: SEASON_REGRESSION,
+  });
+  const raw = runWalkForwardBacktest(sport, games, options);
+  raw.variant = 'raw multi-season elo';
+  return [regressed, raw];
+}
+
+// Soccer model variants: expanding average (production shape), recency
+// decay (~11-match half-life), and decay + home/away-split strengths
+const SOCCER_VARIANTS = [
+  { label: 'expanding (production)', options: {} },
+  { label: 'decay 0.94', options: { decay: 0.94 } },
+  { label: 'decay + home/away split', options: { decay: 0.94, homeAwaySplit: true } },
+];
 
 async function runSoccer(supabase) {
   const rows = await fetchAllRows(
@@ -225,12 +253,17 @@ async function runSoccer(supabase) {
     byLeague.set(row.league_code, list);
   }
 
-  const leagueResults = [];
-  for (const [leagueCode, fixtures] of Array.from(byLeague.entries()).sort()) {
-    if (fixtures.length < MIN_LEAGUE_FIXTURES) continue;
-    leagueResults.push(runSoccerBacktest(leagueCode, fixtures));
-  }
-  return leagueResults;
+  const leagues = Array.from(byLeague.entries()).sort()
+    .filter(([, fixtures]) => fixtures.length >= MIN_LEAGUE_FIXTURES);
+
+  // Run every variant over every league; pick the winner by aggregate RPS
+  const variantRuns = SOCCER_VARIANTS.map(({ label, options }) => {
+    const results = leagues.map(([code, fixtures]) => runSoccerBacktest(code, fixtures, options));
+    return { label, results, aggregate: aggregateSoccerModelMetrics(results) };
+  });
+  const winner = variantRuns.reduce((best, run) =>
+    (run.aggregate && (!best.aggregate || run.aggregate.rps < best.aggregate.rps)) ? run : best);
+  return { variantRuns, winner };
 }
 
 function pct(value) {
@@ -250,9 +283,9 @@ async function main() {
     if (sport === 'soccer') {
       process.stderr.write('Fetching soccer (fixtures_cache)... ');
       soccerResults = await runSoccer(supabase);
-      const fixtures = soccerResults.reduce((s, l) => s + l.counts.fixtures, 0);
-      const graded = soccerResults.reduce((s, l) => s + l.counts.graded, 0);
-      process.stderr.write(`${fixtures} FT fixtures across ${soccerResults.length} leagues; graded ${graded}.\n`);
+      const fixtures = soccerResults.winner.results.reduce((s, l) => s + l.counts.fixtures, 0);
+      const graded = soccerResults.winner.results.reduce((s, l) => s + l.counts.graded, 0);
+      process.stderr.write(`${fixtures} FT fixtures across ${soccerResults.winner.results.length} leagues; graded ${graded} × ${soccerResults.variantRuns.length} variants.\n`);
       totalGames += fixtures;
       continue;
     }
@@ -261,9 +294,10 @@ async function main() {
     process.stderr.write(`Fetching ${sport} (${source})... `);
     const games = await fetchUsGames(supabase, sport);
     process.stderr.write(`${games.length} final games. Replaying... `);
-    const sportResults = sport === 'mlb'
-      ? await runMlb(supabase, games, options)
-      : [runWalkForwardBacktest(sport, games, options)];
+    let sportResults;
+    if (sport === 'mlb') sportResults = await runMlb(supabase, games, options);
+    else if (HISTORY_SPORTS.has(sport)) sportResults = runFootball(sport, games, options);
+    else sportResults = [runWalkForwardBacktest(sport, games, options)];
     process.stderr.write(`graded ${sportResults[0].counts.graded}` +
       (sportResults.length > 1 ? ` (${sportResults.length} variants)` : '') + '.\n');
     usResults.push(...sportResults);
@@ -276,8 +310,20 @@ async function main() {
     datasetDescription: `${totalGames} finished games/matches, as of ${today}`,
   };
   let report = renderBacktestReport(usResults, meta);
-  if (soccerResults && soccerResults.length > 0) {
-    report += `\n${renderSoccerReport(soccerResults)}`;
+  if (soccerResults) {
+    const variantLines = [
+      '## Soccer model variants (aggregate over all leagues)',
+      '',
+      '| Variant | Graded | Accuracy | RPS | Log loss | Multiclass Brier |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...soccerResults.variantRuns.map(({ label, aggregate }) => aggregate
+        ? `| ${label}${label === soccerResults.winner.label ? ' **(best)**' : ''} | ${aggregate.n} | ${(aggregate.accuracy * 100).toFixed(1)}% | ${aggregate.rps.toFixed(4)} | ${aggregate.logLoss.toFixed(4)} | ${aggregate.brier.toFixed(4)} |`
+        : `| ${label} | 0 | — | — | — | — |`),
+      '',
+      `Per-league detail below is the best variant by aggregate RPS: **${soccerResults.winner.label}**.`,
+      '',
+    ];
+    report += `\n${variantLines.join('\n')}\n${renderSoccerReport(soccerResults.winner.results)}`;
   }
 
   const outDir = path.resolve(parsed.outDir);
@@ -288,7 +334,14 @@ async function main() {
   let jsonPath = null;
   if (parsed.writeJson) {
     jsonPath = path.join(outDir, `backtest-results-${today}.json`);
-    await writeFile(jsonPath, JSON.stringify({ meta, results: usResults, soccer: soccerResults }, null, 1), 'utf8');
+    const soccerJson = soccerResults
+      ? {
+          variants: soccerResults.variantRuns.map(({ label, aggregate }) => ({ label, aggregate })),
+          winner: soccerResults.winner.label,
+          leagues: soccerResults.winner.results,
+        }
+      : null;
+    await writeFile(jsonPath, JSON.stringify({ meta, results: usResults, soccer: soccerJson }, null, 1), 'utf8');
   }
 
   // Console summary (stdout)
@@ -311,10 +364,11 @@ async function main() {
       ens.brierSkill.toFixed(3).padStart(11),
     ].join(' | '));
   }
-  if (soccerResults && soccerResults.length > 0) {
-    const agg = aggregateSoccerModelMetrics(soccerResults);
-    if (agg) {
-      console.log(`soccer (3-way)         | ${String(agg.n).padStart(6)} | ${pct(agg.accuracy).padStart(8)} | ${'RPS'.padStart(9)} | ${agg.rps.toFixed(4)} | logloss ${agg.logLoss.toFixed(3)}`);
+  if (soccerResults) {
+    for (const { label, aggregate } of soccerResults.variantRuns) {
+      if (!aggregate) continue;
+      const name = `soccer: ${label}`.slice(0, 22).padEnd(22);
+      console.log(`${name} | ${String(aggregate.n).padStart(6)} | ${pct(aggregate.accuracy).padStart(8)} | ${'RPS'.padStart(9)} | ${aggregate.rps.toFixed(4)} | logloss ${aggregate.logLoss.toFixed(3)}`);
     }
   }
   console.log('');

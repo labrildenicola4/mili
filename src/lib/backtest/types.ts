@@ -43,6 +43,18 @@ export interface EnsembleWeights {
   regression: number;
 }
 
+/**
+ * Offseason Elo regression: when a team's gap between games exceeds gapDays,
+ * its rating regresses toward 1500 (elo = retain*elo + (1-retain)*1500) and
+ * its recent-form history resets. Standard practice for multi-season Elo
+ * (rosters change over an offseason); off by default to match production.
+ */
+export interface SeasonRegressionOptions {
+  enabled: boolean;
+  gapDays: number;
+  retain: number;
+}
+
 export interface BacktestOptions {
   /** Both teams need this many completed prior games before a prediction is graded */
   minPriorGames: number;
@@ -53,6 +65,7 @@ export interface BacktestOptions {
    * while the regression source is still trained and reported for comparison.
    */
   ensembleWeights?: EnsembleWeights;
+  seasonRegression?: SeasonRegressionOptions;
 }
 
 /** Per-game walk-forward prediction record. Probabilities are P(home win). */

@@ -50,14 +50,20 @@ Measured on ~14,900 real games and matches across seven sports (August 2026 — 
 | Sport | Graded | Accuracy | Naive baseline | Brier | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | NBA | 649 | **69.2%** | 56.0% home-pick | 0.197 | Real signal, well calibrated |
-| CFB | 1,306 | **69.7%** | 63.8% home-pick | 0.195 | Strong first measurement (2 seasons) |
-| NFL | 772 | **65.2%** | 54.9% home-pick | 0.224 | At the public-model bar (3 seasons) |
+| CFB | 1,306 | **69.7%** | 63.8% home-pick | 0.194 | Strong (2 seasons, offseason-regressed Elo) |
+| NFL | 772 | **65.0%** | 54.9% home-pick | 0.222 | At the public-model bar (3 seasons) |
 | NCAAB | 1,709 | **65.2%** | 59.8% home-pick | 0.215 | Solid edge over baseline |
 | NHL | 580 | **57.9%** | 52.2% home-pick | 0.245 | Modest edge; the blend beats either source alone |
-| MLB | 2,268 | 54.2% | 53.2% home-pick | 0.249 | ≈ home-pick; see the pitcher experiment below |
+| MLB | 2,268 | 54.2% | 53.2% home-pick | 0.249 | ≈ home-pick; see the pitcher experiments below |
 | Soccer (3-way) | 3,493 | **50.2%** | 44.2% league-frequency | RPS 0.210 vs 0.230 | Beats the frequency baseline in 13 of 14 scored leagues; draw mass calibrated (24.0% predicted vs 25.5% actual) |
 
-High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. Negative results get reported too: backfilled announced-probable-starter FIP (free MLB Stats API, 2,406 games, 15,859 pitcher lines) moved MLB Brier by only 0.0004 — team Elo already prices rotation strength, so the pitcher-adjusted variants ship in the report, not in production. Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`), not guessed.
+High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. Model choices are measured, not guessed — including the negative results:
+
+- **MLB pitcher features (two clean negatives).** Backfilled announced probable starters (free MLB Stats API, 2,406 games, 15,859 pitcher lines), then tested walk-forward starter FIP vs league average *and* starter-vs-own-rotation deviation. Both moved Brier by ≤0.0004: team Elo already prices rotation strength. The variants ship in the report; production stays Elo-only for MLB.
+- **Football offseason Elo regression (adopted).** Regressing ratings 25% toward the mean across offseason gaps improves probability quality at equal accuracy (NFL Brier 0.2215 vs 0.2236) — now the multi-season football default.
+- **Soccer recency decay and home/away splits (rejected).** Both measured worse than the production expanding-average shape at one season of data depth (RPS 0.2108 / 0.2149 vs 0.2102).
+
+Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`).
 
 The full report (calibration curves, per-source breakdown, per-league soccer table, monthly drift) lands in `qa/backtest/`:
 

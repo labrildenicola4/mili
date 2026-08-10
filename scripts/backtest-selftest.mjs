@@ -16,6 +16,7 @@
 import {
   runWalkForwardBacktest, computeSourceMetrics,
   runSoccerBacktest, computeThreeWayMetrics, PitcherQualityTracker,
+  buildPitcherFeatureProvider,
 } from '../dist/backtest.mjs';
 
 let failures = 0;
@@ -307,6 +308,135 @@ console.log('Pitcher tracker:');
   check('shrinkage: short-sample ace muted vs full-sample ace',
     shortAce > 0 && shortAce < ace, `short=${shortAce.toFixed(3)} full=${ace.toFixed(3)}`);
   check('unknown pitcher reads 0', tracker.quality(777) === 0 && tracker.quality(null) === 0);
+}
+
+// ---------------------------------------------------------------
+// 9. Season-boundary Elo regression (hand-computed)
+//    Game 1 (Nov 1): H beats A 110-100 -> 1519/1481 (verified above).
+//    Game 2 after a 111-day gap with retain 0.75:
+//    H' = 0.75*1519 + 0.25*1500 = 1514.25, A' = 1485.75
+//    pElo = 1/(1+10^((1485.75-(1514.25+65))/400)) = 0.6314 -> 0.631
+// ---------------------------------------------------------------
+console.log('Season-boundary Elo regression:');
+{
+  const games = [
+    game({ gameId: 'r1', date: '2025-11-01', homeTeamId: 'H', awayTeamId: 'A', homeScore: 110, awayScore: 100 }),
+    game({ gameId: 'r2', date: '2026-02-20', homeTeamId: 'H', awayTeamId: 'A', homeScore: 100, awayScore: 99 }),
+  ];
+  const plain = runWalkForwardBacktest('nba', games);
+  const regressed = runWalkForwardBacktest('nba', games, {
+    seasonRegression: { enabled: true, gapDays: 60, retain: 0.75 },
+  });
+  check('without option: game 2 pElo unchanged (0.644)', plain.predictions[1].pElo === 0.644,
+    `got ${plain.predictions[1].pElo}`);
+  check('with regression: game 2 pElo = 0.631 (both teams pulled toward 1500)',
+    regressed.predictions[1].pElo === 0.631, `got ${regressed.predictions[1].pElo}`);
+  const short = runWalkForwardBacktest('nba', [
+    games[0],
+    game({ gameId: 'r3', date: '2025-11-20', homeTeamId: 'H', awayTeamId: 'A', homeScore: 100, awayScore: 99 }),
+  ], { seasonRegression: { enabled: true, gapDays: 60, retain: 0.75 } });
+  check('gap under threshold: no regression applied', short.predictions[1].pElo === 0.644,
+    `got ${short.predictions[1].pElo}`);
+}
+
+// ---------------------------------------------------------------
+// 10. Soccer variants: decay=1 equivalence, decay determinism + invariance
+// ---------------------------------------------------------------
+console.log('Soccer variants:');
+{
+  // Rebuild the same deterministic fixture used in section 4's soccer test
+  let seed = 7;
+  function rand() {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const strength = [0.7, 0.95, 1.1, 1.2, 1.45, 1.75];
+  const fixtures = [];
+  let index = 0;
+  for (let round = 0; round < 8; round += 1) {
+    for (let a = 0; a < 6; a += 1) {
+      for (let b = 0; b < 6; b += 1) {
+        if (a === b || (a + b + round) % 2 === 0) continue;
+        const month = 8 + Math.floor(index / 60);
+        const day = 1 + (index % 28);
+        fixtures.push({
+          fixtureId: `v${index}`,
+          date: `2025-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+          leagueCode: 'TEST', homeTeamId: `t${a}`, awayTeamId: `t${b}`,
+          homeTeamName: `t${a}`, awayTeamName: `t${b}`,
+          homeScore: Math.round(1.5 * strength[a] + rand()),
+          awayScore: Math.round(1.2 * strength[b] + rand()),
+        });
+        index += 1;
+      }
+    }
+  }
+  fixtures.sort((x, y) => x.date.localeCompare(y.date) || x.fixtureId.localeCompare(y.fixtureId));
+
+  const base = runSoccerBacktest('TEST', fixtures);
+  const explicitOne = runSoccerBacktest('TEST', fixtures, { decay: 1, homeAwaySplit: false });
+  check('decay=1 identical to default (refactor guard)',
+    JSON.stringify(base) === JSON.stringify(explicitOne));
+
+  const decayed = runSoccerBacktest('TEST', fixtures, { decay: 0.94 });
+  check('decay=0.94 changes predictions',
+    JSON.stringify(base.predictions) !== JSON.stringify(decayed.predictions));
+  check('decayed probs still sum to 1',
+    decayed.predictions.every(p => Math.abs(p.pHome + p.pDraw + p.pAway - 1) < 2e-3));
+  const k = fixtures.length - 1;
+  const decayedPrefix = runSoccerBacktest('TEST', fixtures.slice(0, k + 1), { decay: 0.94 });
+  check('decayed variant keeps prefix invariance',
+    JSON.stringify(decayed.predictions[k]) === JSON.stringify(decayedPrefix.predictions[k]));
+
+  const split = runSoccerBacktest('TEST', fixtures, { decay: 0.94, homeAwaySplit: true });
+  check('home/away split variant deterministic',
+    JSON.stringify(split) === JSON.stringify(runSoccerBacktest('TEST', fixtures, { decay: 0.94, homeAwaySplit: true })));
+}
+
+// ---------------------------------------------------------------
+// 11. MLB vs-rotation feature: ace day vs usual bad starter reads positive
+// ---------------------------------------------------------------
+console.log('Pitcher vs-rotation feature:');
+{
+  const logs = [];
+  for (let i = 0; i < 40; i += 1) {
+    logs.push({ pitcherId: 900 + (i % 10), date: '2026-04-05', ipOuts: 18, hr: 1, bb: 2, so: 5, er: 3 });
+  }
+  for (let i = 0; i < 8; i += 1) {
+    logs.push({ pitcherId: 1, date: '2026-04-10', ipOuts: 18, hr: 0, bb: 1, so: 9, er: 1 });  // ace
+    logs.push({ pitcherId: 2, date: '2026-04-12', ipOuts: 15, hr: 2, bb: 4, so: 2, er: 5 });  // bad
+    logs.push({ pitcherId: 3, date: '2026-04-14', ipOuts: 18, hr: 1, bb: 2, so: 5, er: 3 });  // average
+  }
+
+  // Home team (Reds, id 10) has started the BAD pitcher 6 times; today they
+  // start the ACE. Opponent (Cubs, id 20) always starts the average arm.
+  const probables = [];
+  for (let d = 0; d < 6; d += 1) {
+    probables.push({
+      gamePk: 100 + d, date: `2026-05-${String(10 + d).padStart(2, '0')}`,
+      homeTeamId: 10, homeTeamName: 'Cincinnati Reds',
+      awayTeamId: 20, awayTeamName: 'Chicago Cubs',
+      homeProbId: 2, awayProbId: 3, homeScore: 3, awayScore: 4,
+    });
+  }
+  probables.push({
+    gamePk: 200, date: '2026-06-01',
+    homeTeamId: 10, homeTeamName: 'Cincinnati Reds',
+    awayTeamId: 20, awayTeamName: 'Chicago Cubs',
+    homeProbId: 1, awayProbId: 3, homeScore: 5, awayScore: 2,
+  });
+
+  const provider = buildPitcherFeatureProvider(probables, logs);
+  const extras = provider.extrasFor({
+    date: '2026-06-01', homeTeamName: 'Reds', awayTeamName: 'Cubs',
+    homeScore: 5, awayScore: 2,
+  });
+  check('extras produced for matched game', extras != null && 'pitcherVsRotationDiff' in extras);
+  check('ace over usual bad starter -> positive vs-rotation diff',
+    extras.pitcherVsRotationDiff > 0.3,
+    `got ${extras?.pitcherVsRotationDiff}`);
+  check('vs-league diff also positive (ace vs average)',
+    extras.pitcherFipDiff > 0, `got ${extras?.pitcherFipDiff}`);
 }
 
 console.log('');

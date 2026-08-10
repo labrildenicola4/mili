@@ -16,10 +16,12 @@ import process from 'node:process';
 import { createSupabaseFromEnv, fetchJson, sleep, upsertChunks } from './lib/common.mjs';
 
 const PLANS = [
+  // Current season included: completed weeks fill in as the season runs, so
+  // re-running this script weekly keeps the backtest current in-season.
   {
     sportType: 'football_nfl',
     espnPath: 'football/nfl',
-    seasons: [2023, 2024, 2025],
+    seasons: [2023, 2024, 2025, 2026],
     // seasontype 2 = regular (weeks 1-18), 3 = postseason (weeks 1-5 incl. Super Bowl)
     weeks: { 2: rangeInclusive(1, 18), 3: rangeInclusive(1, 5) },
     groups: null,
@@ -27,7 +29,7 @@ const PLANS = [
   {
     sportType: 'football_college',
     espnPath: 'football/college-football',
-    seasons: [2024, 2025],
+    seasons: [2024, 2025, 2026],
     weeks: { 2: rangeInclusive(1, 16), 3: rangeInclusive(1, 5) },
     groups: '80', // FBS
   },
