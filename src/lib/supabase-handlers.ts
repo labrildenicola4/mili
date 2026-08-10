@@ -2115,6 +2115,133 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       };
     },
 
+    get_hitter_projection: async (args: { hitter_name: string }) => {
+      const query = String(args.hitter_name || '').trim().toLowerCase();
+      if (!query) return { error: 'hitter_name is required.' };
+
+      const dataKey = 'hitterproj:data';
+      let data = toolResultCache.get(dataKey) as {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        tracker: any;
+        nameToId: Map<string, number>;
+        teamByBatter: Map<number, number>;
+        pitcherHand: Map<number, string>;
+      } | undefined;
+
+      if (!data) {
+        const { fetchAllRows } = await import('./supabase-utils');
+        const { HitterProjectionTracker } = await import('./projections');
+        const [logsResult, probablesResult, playersResult] = await Promise.all([
+          fetchAllRows(supabase, 'mili_mlb_hitter_gamelogs',
+            'batter_id, game_pk, game_date, team_id, pa, h, doubles, triples, hr',
+            q => q.order('game_date', { ascending: true }).order('batter_id', { ascending: true })),
+          fetchAllRows(supabase, 'mili_mlb_probables',
+            'game_pk, game_date, home_team_id, away_team_id, home_prob_id, away_prob_id',
+            q => q.order('game_date', { ascending: true })),
+          fetchAllRows(supabase, 'mili_mlb_players',
+            'player_id, full_name, pitch_hand',
+            q => q.order('player_id', { ascending: true })),
+        ]);
+        if (logsResult.error || !logsResult.data?.length) {
+          return { error: 'Hitter projection data unavailable — run scripts/backfill-mlb-hitters.mjs.' };
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const appearances = (logsResult.data as any[]).map(r => ({
+          batterId: r.batter_id, gamePk: r.game_pk, date: r.game_date,
+          teamId: r.team_id, pa: r.pa ?? 0, hits: r.h ?? 0,
+          totalBases: (r.h ?? 0) + (r.doubles ?? 0) + 2 * (r.triples ?? 0) + 3 * (r.hr ?? 0),
+          homeRuns: r.hr ?? 0,
+        }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const probables = (probablesResult.data as any[] || []).map(r => ({
+          gamePk: r.game_pk, date: r.game_date,
+          homeTeamId: r.home_team_id, awayTeamId: r.away_team_id,
+          homeProbId: r.home_prob_id, awayProbId: r.away_prob_id,
+        }));
+        const pitcherHand = new Map<number, string>();
+        const nameToId = new Map<string, number>();
+        const batterIds = new Set(appearances.map(a => a.batterId));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const r of playersResult.data as any[] || []) {
+          if (r.pitch_hand) pitcherHand.set(r.player_id, r.pitch_hand);
+          if (r.full_name && batterIds.has(r.player_id)) {
+            nameToId.set(r.full_name.toLowerCase(), r.player_id);
+          }
+        }
+        const teamByBatter = new Map<number, number>();
+        for (const appearance of appearances) {
+          if (appearance.teamId != null) teamByBatter.set(appearance.batterId, appearance.teamId);
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const tracker = new HitterProjectionTracker(appearances, probables, pitcherHand as any);
+        tracker.advanceTo('9999-12-31');
+        data = { tracker, nameToId, teamByBatter, pitcherHand };
+        toolResultCache.set(dataKey, data, 30 * 60_000);
+      }
+
+      const matches = Array.from(data.nameToId.entries())
+        .filter(([name]) => name.includes(query) || query.includes(name));
+      if (matches.length === 0) {
+        return { error: `No hitter matching "${args.hitter_name}" in the projection data (50+ PA hitters).` };
+      }
+      if (matches.length > 1 && new Set(matches.map(([, id]) => id)).size > 1) {
+        return { error: `Ambiguous hitter name "${args.hitter_name}"`, candidates: matches.slice(0, 5).map(([name]) => name) };
+      }
+      const [hitterName, batterId] = matches[0];
+
+      // Opposing probable starter for the hitter's next game (live schedule)
+      let opposingStarterId: number | null = null;
+      let upcomingGame: { date: string; opponent: string; starter: string | null } | null = null;
+      const teamId = data.teamByBatter.get(batterId);
+      if (teamId != null) {
+        try {
+          const today = new Date().toISOString().slice(0, 10);
+          const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+          for (const date of [today, tomorrow]) {
+            const schedule = await fetchMLBSchedule(date);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            for (const game of (schedule?.games as any[]) || []) {
+              if (game.home?.teamId === teamId && game.away?.probablePitcher?.id) {
+                opposingStarterId = game.away.probablePitcher.id;
+                upcomingGame = { date, opponent: game.away?.name ?? 'unknown', starter: game.away.probablePitcher.name ?? null };
+              } else if (game.away?.teamId === teamId && game.home?.probablePitcher?.id) {
+                opposingStarterId = game.home.probablePitcher.id;
+                upcomingGame = { date, opponent: game.home?.name ?? 'unknown', starter: game.home.probablePitcher.name ?? null };
+              }
+              if (upcomingGame) break;
+            }
+            if (upcomingGame) break;
+          }
+        } catch {
+          // Live schedule unavailable — overall rates
+        }
+      }
+
+      const projection = data.tracker.project(batterId, opposingStarterId);
+      if (!projection) {
+        return { error: `Not enough games on record to project ${hitterName} (needs 15+).` };
+      }
+
+      const pct = (p: number) => `${(p * 100).toFixed(1)}%`;
+      return {
+        hitter: hitterName,
+        upcomingGame: upcomingGame ?? 'No confirmed game/probable starter today/tomorrow — overall rates used.',
+        vsHand: projection.vsHand ?? 'overall',
+        expectedPlateAppearances: Math.round(projection.expectedPA * 10) / 10,
+        projectedHits: Math.round(projection.projectedHits * 100) / 100,
+        projectedTotalBases: Math.round(projection.projectedTotalBases * 100) / 100,
+        projectedHomeRuns: Math.round(projection.projectedHomeRuns * 100) / 100,
+        propProbabilities: {
+          over_0_5_hits: pct(projection.overProbabilities.hits_0_5),
+          over_1_5_hits: pct(projection.overProbabilities.hits_1_5),
+          over_1_5_total_bases: pct(projection.overProbabilities.totalBases_1_5),
+          home_run: pct(projection.overProbabilities.homeRun),
+        },
+        basedOnGames: projection.priorGames,
+        method: 'Per-PA shrunk rates x expected PA, recency-weighted, platoon-adjusted vs the opposing starter\'s hand. Walk-forward measured vs naive baselines (qa/projections).',
+      };
+    },
+
     get_strength_of_schedule: async (args: { sport: string; team: string }) => {
       const cacheKey = `sos:${args.sport}:${args.team}`;
       const cached = toolResultCache.get(cacheKey);

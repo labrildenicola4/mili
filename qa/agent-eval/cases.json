@@ -44,6 +44,15 @@
       }
     },
     {
+      "id": "mlb-hitter-projection",
+      "category": "prediction",
+      "prompt": "What are the chances Juan Soto gets a hit tonight?",
+      "expect": {
+        "toolsAny": ["get_hitter_projection"],
+        "answerMatches": ["%"]
+      }
+    },
+    {
       "id": "mlb-sos",
       "category": "analysis",
       "prompt": "Whose schedule has been tougher this season, the Padres or the Mets?",

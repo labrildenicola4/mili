@@ -45,6 +45,7 @@
     "score:snapshot": "node scripts/grade-prediction-snapshot.mjs",
     "backtest": "tsup && node scripts/run-backtest.mjs",
     "backtest:pitchers": "tsup && node scripts/run-pitcher-backtest.mjs",
+    "backtest:hitters": "tsup && node scripts/run-hitter-backtest.mjs",
     "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
     "test": "tsup && node --test scripts/tests/*.test.mjs",
     "eval:agent": "tsup && node scripts/run-agent-eval.mjs",

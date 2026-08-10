@@ -68,9 +68,14 @@ High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confid
 
 The predictor itself now enforces train/predict feature parity: an earlier version computed sport-specific metrics at prediction time and silently sliced them off to fit the trained model's shape — they now feed the narrative key factors only, and any feature that wants into the probability must first win in the walk-forward harness.
 
-## Player projections (v1: MLB starting pitchers)
+## Player projections (MLB pitchers + hitters)
 
-`src/lib/projections/` projects a starter's next outing — expected strikeouts, innings, and calibrated over/under probabilities for common K lines — from Marcel-class shrunk rates (recency-weighted, regressed to league by sample size) with a damped opponent strikeout-proneness adjustment. Walk-forward measured over 3,261 real starts (`npm run backtest:pitchers`): **K MAE 1.799 vs 1.817 for the fan baseline** (the pitcher's own season average) and 2.111 for league-average guessing, with every prop-calibration bin within 2 points across 16,000+ over/under forecasts. Two model bugs were caught *by the baselines* during development — over-shrinkage of established workloads, and relief outings contaminating per-start rates — which is the point of building baselines first. Exposed to the agent as `get_pitcher_projection` (live probable-start lookup included) with an eval case guarding it. Hitters and NFL players follow the same recipe next.
+`src/lib/projections/` projects individual players, walk-forward measured before anything ships:
+
+- **Starting pitchers** (`npm run backtest:pitchers`): expected strikeouts, innings, and K-line over/unders from Marcel-class shrunk rates with a damped opponent strikeout-proneness adjustment. Measured over 3,261 real starts: **K MAE 1.799 vs 1.817 for the fan baseline** (the pitcher's own season average) and 2.111 for league-average guessing, with every prop-calibration bin within 2 points across 16,000+ forecasts. Two model bugs were caught *by the baselines* during development — over-shrinkage of established workloads, and relief outings contaminating per-start rates — which is the point of building baselines first.
+- **Hitters** (`npm run backtest:hitters`): expected hits, total bases, and home runs with staple prop probabilities, platoon-adjusted for the opposing starter's throwing hand. Measured over **73,461 hitter-games** (85k game logs, 620 hitters, free MLB Stats API): hits MAE 0.684 and TB MAE 1.315 both beat the fan baseline (0.687 / 1.320); platoon earns its seat on TB/HR. Honest footnotes shipped with it: HR MAE is the wrong metric for rare events (the prop Brier is the lens), and hits are under-dispersed vs Poisson (Var/Mean 0.91) so 30–50% multi-hit forecasts run ~6 points hot — binomial props are the queued refinement.
+
+Both are live agent tools (`get_pitcher_projection`, `get_hitter_projection`) with live probable-starter lookups and eval cases guarding them. NFL player projections follow the same recipe from nflverse weekly data next.
 
 ## The agent layer is measured too
 

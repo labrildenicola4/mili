@@ -2,7 +2,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PitcherProjectionTracker, runPitcherBacktest } from '../../dist/projections.mjs';
+import {
+  PitcherProjectionTracker, runPitcherBacktest,
+  HitterProjectionTracker,
+} from '../../dist/projections.mjs';
 
 function starts(pitcherId, count, { so = 6, bf = 24, outs = 18, from = 1, month = '04' } = {}) {
   return Array.from({ length: count }, (_, i) => ({
@@ -86,6 +89,97 @@ test('walk-forward: advanceTo is strictly-before and projections are prefix-inva
   prefixOnly.advanceTo('2026-04-11');
   const fromPrefix = prefixOnly.project(1, 20);
   assert.deepEqual(early, fromPrefix, 'projection must depend only on prior appearances');
+});
+
+// ---- Hitter engine ----
+
+function hitterGames(batterId, count, { hits = 1, tb = 2, hr = 0, pa = 4, teamId = 5, gamePkBase = null } = {}) {
+  return Array.from({ length: count }, (_, i) => ({
+    batterId,
+    gamePk: (gamePkBase ?? batterId * 10000) + i,
+    date: `2026-${String(4 + Math.floor(i / 28)).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
+    teamId,
+    pa,
+    hits,
+    totalBases: tb,
+    homeRuns: hr,
+  }));
+}
+
+function hitterLeagueFiller() {
+  const rows = [];
+  for (let b = 0; b < 40; b += 1) {
+    rows.push(...hitterGames(800 + b, 40, { hits: 1, tb: 1.6, hr: 0.12, pa: 4.1, teamId: 50 + (b % 10) }));
+  }
+  return rows;
+}
+
+test('hitter: platoon split shifts the projection by opposing hand', () => {
+  // Batter 1 faces L starters (gamePks 1..30, all vs pitcher 71 who throws L)
+  // with big numbers, and R starters (pitcher 72) with weak numbers
+  const probables = [];
+  const appearances = [...hitterLeagueFiller()];
+  for (let i = 0; i < 30; i += 1) {
+    const vsLeft = i % 2 === 0;
+    const gamePk = 70000 + i;
+    probables.push({
+      gamePk, date: `2026-${String(4 + Math.floor(i / 28)).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
+      homeTeamId: 9, awayTeamId: 5,
+      homeProbId: vsLeft ? 71 : 72, awayProbId: 99,
+    });
+    appearances.push({
+      batterId: 1, gamePk,
+      date: `2026-${String(4 + Math.floor(i / 28)).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
+      teamId: 5, pa: 4,
+      hits: vsLeft ? 3 : 0,
+      totalBases: vsLeft ? 5 : 0,
+      homeRuns: vsLeft ? 1 : 0,
+    });
+  }
+  const hands = new Map([[71, 'L'], [72, 'R'], [99, 'R']]);
+  const tracker = new HitterProjectionTracker(appearances, probables, hands, { platoonShrinkPA: 30 });
+  tracker.advanceTo('2026-08-01');
+  const vsL = tracker.project(1, 71);
+  const vsR = tracker.project(1, 72);
+  assert.equal(vsL.vsHand, 'L');
+  assert.equal(vsR.vsHand, 'R');
+  assert.ok(vsL.projectedHits > vsR.projectedHits + 0.5,
+    `platoon must separate: vsL ${vsL.projectedHits} vsR ${vsR.projectedHits}`);
+});
+
+test('hitter: small samples shrink toward league', () => {
+  const appearances = [
+    ...hitterLeagueFiller(),
+    ...hitterGames(1, 40, { hits: 2.5, tb: 4, pa: 4.2 }),  // established star
+    ...hitterGames(2, 16, { hits: 2.5, tb: 4, pa: 4.2 }),  // hot small sample
+  ];
+  const tracker = new HitterProjectionTracker(appearances, [], new Map());
+  tracker.advanceTo('2026-09-01');
+  const star = tracker.project(1, null);
+  const hot = tracker.project(2, null);
+  assert.ok(star.projectedHits > hot.projectedHits, 'longer track record earns more of its own rate');
+  assert.ok(hot.projectedHits > 1.05, 'but the hot start still moves the projection above league');
+});
+
+test('hitter: over-probabilities are internally consistent', () => {
+  const tracker = new HitterProjectionTracker(
+    [...hitterLeagueFiller(), ...hitterGames(1, 30, { hits: 1.4, tb: 2.4, hr: 0.2 })],
+    [], new Map());
+  tracker.advanceTo('2026-09-01');
+  const projection = tracker.project(1, null);
+  assert.ok(projection.overProbabilities.hits_1_5 < projection.overProbabilities.hits_0_5);
+  assert.ok(projection.overProbabilities.homeRun < projection.overProbabilities.hits_0_5);
+});
+
+test('hitter: prefix invariance (projection uses only prior games)', () => {
+  const appearances = [...hitterLeagueFiller(), ...hitterGames(1, 30)];
+  const full = new HitterProjectionTracker(appearances, [], new Map());
+  full.advanceTo('2026-04-20');
+  const early = full.project(1, null);
+  const prefix = new HitterProjectionTracker(
+    appearances.filter(a => a.date < '2026-04-20'), [], new Map());
+  prefix.advanceTo('2026-04-20');
+  assert.deepEqual(early, prefix.project(1, null));
 });
 
 test('backtest grades and beats the league baseline on a signal-rich fixture', () => {

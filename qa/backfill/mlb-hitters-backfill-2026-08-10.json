@@ -1,0 +1,21 @@
+{
+  "startedAt": "2026-08-10T21:21:27.677Z",
+  "dryRun": false,
+  "seasons": {
+    "2025": {
+      "hitters": 537
+    },
+    "2026": {
+      "hitters": 483
+    }
+  },
+  "gamelogs": {
+    "hitters": 620,
+    "rows": 85530,
+    "errors": 0
+  },
+  "players": {
+    "total": 1114
+  },
+  "finishedAt": "2026-08-10T21:25:13.831Z"
+}

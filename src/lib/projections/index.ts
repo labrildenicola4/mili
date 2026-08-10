@@ -6,3 +6,8 @@ export {
   type PitcherAppearance, type ProbableStart,
   type PitcherProjection, type PitcherProjectionOptions, type PitcherBacktestResult,
 } from './pitcher';
+export {
+  HitterProjectionTracker, runHitterBacktest, DEFAULT_HITTER_OPTIONS,
+  type HitterAppearance, type Hand,
+  type HitterProjection, type HitterProjectionOptions, type HitterBacktestResult,
+} from './hitter';
