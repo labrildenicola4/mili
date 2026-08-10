@@ -45,21 +45,29 @@ Snapshot grading normalizes team names fuzzily, marks each pick right or wrong, 
 
 `src/lib/backtest/` replays every finished game in the cache in date order, predicting each one from state built only from earlier games (incremental Elo + a periodically refit logistic regression — the same math the live predictor uses), then grading against the real result. No lookahead by construction: `npm run backtest:selftest` asserts that the prediction for game *k* is byte-identical whether the engine sees games `[0..k]` or the full season, alongside a hand-computed Elo chain that locks the arithmetic to the production engine.
 
-Measured on ~6,500 real games (August 2026):
+Measured on ~14,900 real games and matches across seven sports (August 2026 — NFL/CFB extended with a free-API history backfill, soccer graded 3-way over 21 leagues):
 
-| Sport | Graded | Accuracy | Home-pick baseline | Brier | Verdict |
+| Sport | Graded | Accuracy | Naive baseline | Brier | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| NBA | 649 | **69.2%** | 56.0% | 0.197 | Real signal, well calibrated |
-| NCAAB | 1,709 | **65.2%** | 59.8% | 0.215 | Solid edge over baseline |
-| NHL | 580 | **57.9%** | 52.2% | 0.245 | Modest edge; ensemble beats either source alone |
-| MLB | 2,251 | 53.9% | 53.2% | 0.249 | ≈ home-pick — game-level features can't see starting pitchers |
-| NFL / CFB | 0 | — | — | — | Not enough cached history to grade honestly |
+| NBA | 649 | **69.2%** | 56.0% home-pick | 0.197 | Real signal, well calibrated |
+| CFB | 1,306 | **69.7%** | 63.8% home-pick | 0.195 | Strong first measurement (2 seasons) |
+| NFL | 772 | **65.2%** | 54.9% home-pick | 0.224 | At the public-model bar (3 seasons) |
+| NCAAB | 1,709 | **65.2%** | 59.8% home-pick | 0.215 | Solid edge over baseline |
+| NHL | 580 | **57.9%** | 52.2% home-pick | 0.245 | Modest edge; the blend beats either source alone |
+| MLB | 2,268 | 54.2% | 53.2% home-pick | 0.249 | ≈ home-pick; see the pitcher experiment below |
+| Soccer (3-way) | 3,493 | **50.2%** | 44.2% league-frequency | RPS 0.210 vs 0.230 | Beats the frequency baseline in 13 of 14 scored leagues; draw mass calibrated (24.0% predicted vs 25.5% actual) |
 
-High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. The full report (calibration curves, per-source breakdown, monthly drift) lands in `qa/backtest/`:
+High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. Negative results get reported too: backfilled announced-probable-starter FIP (free MLB Stats API, 2,406 games, 15,859 pitcher lines) moved MLB Brier by only 0.0004 — team Elo already prices rotation strength, so the pitcher-adjusted variants ship in the report, not in production. Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`), not guessed.
+
+The full report (calibration curves, per-source breakdown, per-league soccer table, monthly drift) lands in `qa/backtest/`:
 
 ```bash
-npm run backtest   # walk-forward backtest across all cached sports
+npm run backtest            # walk-forward backtest across all sports incl. soccer
+npm run backtest:selftest   # hand-computed Elo chain + prefix-invariance (no lookahead)
+npm test                    # math-core unit tests + engine regression snapshots
 ```
+
+CI (`.github/workflows/ci.yml`) runs the type-check, unit tests, and selftest hermetically — the engine snapshots act as a model-regression gate, so a change that moves any measured metric fails until it is re-measured and the snapshots are updated deliberately.
 
 ## Charts are first-class output
 

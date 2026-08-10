@@ -1,0 +1,314 @@
+// Walk-forward soccer backtest — 3-way outcomes (home / draw / away).
+//
+// Mirrors the production model (metrics/soccer.ts simulateSoccerMatch):
+// multiplicative attack/defense strengths vs league scoring averages feeding
+// an independent-Poisson score grid (poissonMatchGrid from the math core).
+// The production function computes team rates over ALL cached fixtures —
+// lookahead if backtested naively — so this engine rebuilds the same model
+// incrementally: every match is predicted from strictly earlier matches in
+// its league, then updates state.
+//
+// Leagues are independent pools (a team appearing in both PL and CL is two
+// separate entities) — clean, at the cost of ignoring cross-competition form.
+//
+// Grading is 3-way: ranked probability score (RPS, the soccer-standard
+// ordered metric), multiclass Brier, log loss, and argmax accuracy, against
+// an expanding league-frequency baseline (predict each league's observed
+// H/D/A rates so far) and the uniform 1/3 baseline.
+
+import { poissonMatchGrid, calibrationCurve } from '../math';
+import type { CalibrationBin } from './types';
+
+export interface SoccerFixture {
+  fixtureId: string;
+  date: string;              // YYYY-MM-DD
+  leagueCode: string;
+  homeTeamId: string;        // api_id, stringified
+  awayTeamId: string;
+  homeTeamName: string;
+  awayTeamName: string;
+  homeScore: number;
+  awayScore: number;
+}
+
+export interface SoccerBacktestOptions {
+  /** Both teams need this many prior matches in the league to be graded */
+  minPriorMatches: number;
+  /** The league needs this many prior matches before any grading */
+  minLeagueMatches: number;
+  /** Poisson lambda clamp */
+  lambdaMin: number;
+  lambdaMax: number;
+  /** Matches at which a team's attack/defense gets half weight vs neutral */
+  strengthShrinkMatches: number;
+  /** Weight (in matches) of the league-average prior on scoring rates */
+  leaguePriorWeight: number;
+  maxGoals: number;
+}
+
+export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
+  minPriorMatches: 5,
+  minLeagueMatches: 30,
+  lambdaMin: 0.2,
+  lambdaMax: 4.5,
+  strengthShrinkMatches: 8,
+  leaguePriorWeight: 30,
+  maxGoals: 10,
+};
+
+// Cross-league scoring priors (goals per match) used until a league has data
+const PRIOR_HOME_GOALS = 1.5;
+const PRIOR_AWAY_GOALS = 1.2;
+
+export type Outcome = 'home' | 'draw' | 'away';
+
+export interface SoccerPredictionRecord {
+  fixtureId: string;
+  date: string;
+  leagueCode: string;
+  homeTeam: string;
+  awayTeam: string;
+  pHome: number;
+  pDraw: number;
+  pAway: number;
+  outcome: Outcome;
+  graded: boolean;
+}
+
+export interface ThreeWayMetrics {
+  n: number;
+  accuracy: number;          // argmax pick correct
+  logLoss: number;
+  brier: number;             // multiclass: sum over 3 classes, range 0-2
+  rps: number;               // ranked probability score, range 0-1
+  drawShare: { predicted: number; actual: number; pickedDraws: number };
+  homeCalibration: CalibrationBin[];
+}
+
+export interface SoccerLeagueResult {
+  leagueCode: string;
+  counts: { fixtures: number; replayed: number; graded: number; skippedWarmup: number };
+  actualRates: { home: number; draw: number; away: number };
+  model: ThreeWayMetrics | null;
+  leagueFrequencyBaseline: ThreeWayMetrics | null;
+  uniformBaseline: ThreeWayMetrics | null;
+  predictions: SoccerPredictionRecord[];
+}
+
+interface TeamState { matches: number; goalsFor: number; goalsAgainst: number }
+
+interface GradedPoint3 {
+  p: [number, number, number]; // [home, draw, away]
+  outcome: Outcome;
+}
+
+const OUTCOME_INDEX: Record<Outcome, number> = { home: 0, draw: 1, away: 2 };
+
+function outcomeOf(homeScore: number, awayScore: number): Outcome {
+  if (homeScore > awayScore) return 'home';
+  if (homeScore < awayScore) return 'away';
+  return 'draw';
+}
+
+export function computeThreeWayMetrics(points: GradedPoint3[]): ThreeWayMetrics | null {
+  const n = points.length;
+  if (n === 0) return null;
+
+  let correct = 0;
+  let logLossSum = 0;
+  let brierSum = 0;
+  let rpsSum = 0;
+  let predictedDrawMass = 0;
+  let pickedDraws = 0;
+  let actualDraws = 0;
+  const epsilon = 1e-9;
+
+  for (const point of points) {
+    const observed = [0, 0, 0];
+    observed[OUTCOME_INDEX[point.outcome]] = 1;
+    if (point.outcome === 'draw') actualDraws++;
+
+    const pickIndex = point.p.indexOf(Math.max(...point.p));
+    if (pickIndex === OUTCOME_INDEX[point.outcome]) correct++;
+    if (pickIndex === 1) pickedDraws++;
+
+    const pOutcome = Math.max(epsilon, point.p[OUTCOME_INDEX[point.outcome]]);
+    logLossSum += -Math.log(pOutcome);
+
+    for (let k = 0; k < 3; k++) brierSum += (point.p[k] - observed[k]) ** 2;
+
+    // RPS over the ordered outcomes home > draw > away
+    let cumP = 0, cumO = 0, rps = 0;
+    for (let k = 0; k < 2; k++) {
+      cumP += point.p[k];
+      cumO += observed[k];
+      rps += (cumP - cumO) ** 2;
+    }
+    rpsSum += rps / 2;
+
+    predictedDrawMass += point.p[1];
+  }
+
+  return {
+    n,
+    accuracy: correct / n,
+    logLoss: logLossSum / n,
+    brier: brierSum / n,
+    rps: rpsSum / n,
+    drawShare: {
+      predicted: predictedDrawMass / n,
+      actual: actualDraws / n,
+      pickedDraws,
+    },
+    homeCalibration: calibrationCurve(
+      points.map(pt => pt.p[0]),
+      points.map(pt => (pt.outcome === 'home' ? 1 : 0)),
+      10,
+    ).map(bucket => ({
+      range: bucket.binRange,
+      count: bucket.count,
+      avgForecast: bucket.avgForecast,
+      observedRate: bucket.observedRate,
+      gap: bucket.gap,
+    })),
+  };
+}
+
+/** Recompute aggregate model metrics over every graded prediction across leagues */
+export function aggregateSoccerModelMetrics(results: SoccerLeagueResult[]): ThreeWayMetrics | null {
+  const points: GradedPoint3[] = [];
+  for (const result of results) {
+    for (const record of result.predictions) {
+      if (!record.graded) continue;
+      points.push({ p: [record.pHome, record.pDraw, record.pAway], outcome: record.outcome });
+    }
+  }
+  return computeThreeWayMetrics(points);
+}
+
+export function runSoccerBacktest(
+  leagueCode: string,
+  fixtures: SoccerFixture[],
+  optionOverrides?: Partial<SoccerBacktestOptions>,
+): SoccerLeagueResult {
+  const options = { ...DEFAULT_SOCCER_OPTIONS, ...optionOverrides };
+
+  const teams = new Map<string, TeamState>();
+  function getTeam(id: string): TeamState {
+    let team = teams.get(id);
+    if (!team) {
+      team = { matches: 0, goalsFor: 0, goalsAgainst: 0 };
+      teams.set(id, team);
+    }
+    return team;
+  }
+
+  // League scoring state (expanding, with cross-league prior)
+  let leagueMatches = 0;
+  let leagueHomeGoals = 0;
+  let leagueAwayGoals = 0;
+  // Expanding outcome frequencies for the baseline
+  const outcomeCounts: Record<Outcome, number> = { home: 0, draw: 0, away: 0 };
+
+  const predictions: SoccerPredictionRecord[] = [];
+  const modelPoints: GradedPoint3[] = [];
+  const frequencyPoints: GradedPoint3[] = [];
+  const uniformPoints: GradedPoint3[] = [];
+  const counts = { fixtures: fixtures.length, replayed: 0, graded: 0, skippedWarmup: 0 };
+
+  for (const fixture of fixtures) {
+    const home = getTeam(fixture.homeTeamId);
+    const away = getTeam(fixture.awayTeamId);
+
+    // ---- Predict from prior state ----
+    const priorWeight = options.leaguePriorWeight;
+    const avgHome = (PRIOR_HOME_GOALS * priorWeight + leagueHomeGoals) / (priorWeight + leagueMatches);
+    const avgAway = (PRIOR_AWAY_GOALS * priorWeight + leagueAwayGoals) / (priorWeight + leagueMatches);
+    const avgPerTeam = (avgHome + avgAway) / 2;
+
+    // Attack/defense multipliers vs league average, shrunk toward neutral 1.0
+    function strength(state: TeamState, kind: 'attack' | 'defense'): number {
+      if (state.matches === 0 || avgPerTeam <= 0) return 1;
+      const perMatch = (kind === 'attack' ? state.goalsFor : state.goalsAgainst) / state.matches;
+      const raw = perMatch / avgPerTeam;
+      const weight = state.matches / (state.matches + options.strengthShrinkMatches);
+      return 1 + (raw - 1) * weight;
+    }
+
+    const clamp = (value: number) =>
+      Math.min(options.lambdaMax, Math.max(options.lambdaMin, value));
+    const homeLambda = clamp(avgHome * strength(home, 'attack') * strength(away, 'defense'));
+    const awayLambda = clamp(avgAway * strength(away, 'attack') * strength(home, 'defense'));
+
+    const grid = poissonMatchGrid(homeLambda, awayLambda, options.maxGoals);
+    const total = grid.homeWin + grid.draw + grid.awayWin;
+    const pHome = grid.homeWin / total;
+    const pDraw = grid.draw / total;
+    const pAway = grid.awayWin / total;
+
+    const outcome = outcomeOf(fixture.homeScore, fixture.awayScore);
+    const graded =
+      leagueMatches >= options.minLeagueMatches &&
+      home.matches >= options.minPriorMatches &&
+      away.matches >= options.minPriorMatches;
+
+    predictions.push({
+      fixtureId: fixture.fixtureId,
+      date: fixture.date,
+      leagueCode,
+      homeTeam: fixture.homeTeamName,
+      awayTeam: fixture.awayTeamName,
+      pHome: Math.round(pHome * 1000) / 1000,
+      pDraw: Math.round(pDraw * 1000) / 1000,
+      pAway: Math.round(pAway * 1000) / 1000,
+      outcome,
+      graded,
+    });
+
+    if (graded) {
+      counts.graded++;
+      modelPoints.push({ p: [pHome, pDraw, pAway], outcome });
+
+      const seen = outcomeCounts.home + outcomeCounts.draw + outcomeCounts.away;
+      frequencyPoints.push({
+        p: seen > 0
+          ? [outcomeCounts.home / seen, outcomeCounts.draw / seen, outcomeCounts.away / seen]
+          : [1 / 3, 1 / 3, 1 / 3],
+        outcome,
+      });
+      uniformPoints.push({ p: [1 / 3, 1 / 3, 1 / 3], outcome });
+    } else {
+      counts.skippedWarmup++;
+    }
+
+    // ---- Update state ----
+    home.matches++;
+    away.matches++;
+    home.goalsFor += fixture.homeScore;
+    home.goalsAgainst += fixture.awayScore;
+    away.goalsFor += fixture.awayScore;
+    away.goalsAgainst += fixture.homeScore;
+    leagueMatches++;
+    leagueHomeGoals += fixture.homeScore;
+    leagueAwayGoals += fixture.awayScore;
+    outcomeCounts[outcome]++;
+    counts.replayed++;
+  }
+
+  const totalOutcomes = outcomeCounts.home + outcomeCounts.draw + outcomeCounts.away;
+  return {
+    leagueCode,
+    counts,
+    actualRates: totalOutcomes > 0
+      ? {
+          home: outcomeCounts.home / totalOutcomes,
+          draw: outcomeCounts.draw / totalOutcomes,
+          away: outcomeCounts.away / totalOutcomes,
+        }
+      : { home: 0, draw: 0, away: 0 },
+    model: computeThreeWayMetrics(modelPoints),
+    leagueFrequencyBaseline: computeThreeWayMetrics(frequencyPoints),
+    uniformBaseline: computeThreeWayMetrics(uniformPoints),
+    predictions,
+  };
+}

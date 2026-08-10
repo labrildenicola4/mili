@@ -29,8 +29,9 @@
 
 import { fitLogistic, predictLogistic, type LogisticRegressionModel } from '../math';
 import { pythagoreanExpectation } from '../metrics/common';
+import { getSourceWeights } from '../model/weights';
 import type {
-  BacktestGame, BacktestOptions, PredictionRecord, SportBacktestResult,
+  BacktestGame, BacktestOptions, EnsembleWeights, PredictionRecord, SportBacktestResult,
 } from './types';
 import { computeSourceMetrics, monthlySlices } from './metrics';
 
@@ -51,11 +52,7 @@ const ELO_HOME_ADVANTAGE: Record<string, number> = {
 
 const BASE_ELO = 1500;
 
-// Production ensemble weights (predictor.ts): Elo 0.4, regression 0.35.
-const ELO_WEIGHT = 0.4;
-const REGRESSION_WEIGHT = 0.35;
-
-const TRAINING_FEATURE_NAMES = ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'];
+export const BASE_FEATURE_NAMES = ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'];
 
 export const DEFAULT_OPTIONS: BacktestOptions = {
   minPriorGames: 5,
@@ -65,6 +62,7 @@ export const DEFAULT_OPTIONS: BacktestOptions = {
     maxTrainingRows: 500,  // production: trains on last 500 games
     refitEvery: 50,
     maxIter: 25,           // production: fitLogistic({ maxIter: 25 })
+    features: BASE_FEATURE_NAMES,
   },
 };
 
@@ -113,7 +111,15 @@ export function runWalkForwardBacktest(
   const options: BacktestOptions = {
     minPriorGames: optionOverrides?.minPriorGames ?? DEFAULT_OPTIONS.minPriorGames,
     regression: { ...DEFAULT_OPTIONS.regression, ...optionOverrides?.regression },
+    ensembleWeights: optionOverrides?.ensembleWeights,
   };
+  // Ensemble mirrors production: per-sport measured weights unless overridden
+  const prodWeights = getSourceWeights(sport);
+  const blend: EnsembleWeights = options.ensembleWeights ?? {
+    elo: prodWeights.elo,
+    regression: prodWeights.regression,
+  };
+  const featureNames = options.regression.features;
 
   const K = ELO_K_FACTORS[sport] ?? 20;
   const homeAdv = ELO_HOME_ADVANTAGE[sport] ?? 50;
@@ -180,7 +186,7 @@ export function runWalkForwardBacktest(
       const start = Math.max(0, trainX.length - reg.maxTrainingRows);
       try {
         model = fitLogistic(trainX.slice(start), trainY.slice(start), {
-          featureNames: TRAINING_FEATURE_NAMES,
+          featureNames,
           maxIter: reg.maxIter,
         });
         refits++;
@@ -190,13 +196,17 @@ export function runWalkForwardBacktest(
       rowsAtLastFit = trainX.length;
     }
 
-    const features = [
-      home.elo + advantage - away.elo,
-      recentForm(home) - recentForm(away),
-      (home.gamesPlayed > 0 ? home.marginSum / home.gamesPlayed : 0) -
+    // Named feature values; unnamed lookups (extras not present) read as 0
+    const featureValues: Record<string, number> = {
+      eloDiff: home.elo + advantage - away.elo,
+      momentumDiff: recentForm(home) - recentForm(away),
+      marginDiff:
+        (home.gamesPlayed > 0 ? home.marginSum / home.gamesPlayed : 0) -
         (away.gamesPlayed > 0 ? away.marginSum / away.gamesPlayed : 0),
-      pythLuck(home, sport) - pythLuck(away, sport),
-    ];
+      pythLuckDiff: pythLuck(home, sport) - pythLuck(away, sport),
+      ...game.extras,
+    };
+    const features = featureNames.map(name => featureValues[name] ?? 0);
 
     const pEloRaw = 1 / (1 + Math.pow(10, (away.elo - (home.elo + advantage)) / 400));
     const pElo = roundProb(pEloRaw);
@@ -213,11 +223,12 @@ export function runWalkForwardBacktest(
       }
     }
 
-    // Ensemble with production weights, renormalized over available sources
+    // Ensemble with per-sport weights, renormalized over available sources.
+    // The regression source is still measured even when its blend weight is 0.
     let pEnsemble: number;
-    if (pReg != null) {
-      const total = ELO_WEIGHT + REGRESSION_WEIGHT;
-      pEnsemble = (pElo * ELO_WEIGHT + pReg * REGRESSION_WEIGHT) / total;
+    if (pReg != null && blend.regression > 0) {
+      const total = blend.elo + blend.regression;
+      pEnsemble = (pElo * blend.elo + pReg * blend.regression) / total;
     } else {
       pEnsemble = pElo;
     }

@@ -1,0 +1,29 @@
+# CI: type-check, unit tests, and the no-lookahead backtest selftest.
+# Fully hermetic — deterministic fixtures only, no network, no secrets.
+# The engine snapshot tests are the model-regression gate: a change that
+# moves any measured metric fails CI until the snapshots are deliberately
+# updated alongside a fresh `npm run backtest` report.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Type-check
+        run: npm run lint
+      - name: Unit tests (math core + engine snapshots)
+        run: npm test
+      - name: Backtest selftest (Elo replication, prefix invariance)
+        run: node scripts/backtest-selftest.mjs

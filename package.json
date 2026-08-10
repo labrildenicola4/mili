@@ -19,6 +19,11 @@
       "import": "./dist/backtest.mjs",
       "require": "./dist/backtest.js",
       "types": "./dist/backtest.d.ts"
+    },
+    "./math": {
+      "import": "./dist/math.mjs",
+      "require": "./dist/math.js",
+      "types": "./dist/math.d.ts"
     }
   },
   "files": [
@@ -35,6 +40,7 @@
     "score:snapshot": "node scripts/grade-prediction-snapshot.mjs",
     "backtest": "tsup && node scripts/run-backtest.mjs",
     "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
+    "test": "tsup && node --test scripts/tests/*.test.mjs",
     "clean": "rm -rf dist .next"
   },
   "peerDependencies": {

@@ -2,6 +2,10 @@
 // The renderer is deterministic given results + meta (no Date.now inside).
 
 import type { SourceMetrics, SportBacktestResult } from './types';
+import {
+  aggregateSoccerModelMetrics,
+  type SoccerLeagueResult, type ThreeWayMetrics,
+} from './soccer';
 
 export interface ReportMeta {
   generatedAt: string;       // ISO date, supplied by the caller
@@ -25,6 +29,11 @@ function num(value: number | null | undefined, digits = 4): string {
 
 function brierRating(brier: number): string {
   return brier < 0.15 ? 'excellent' : brier < 0.20 ? 'good' : brier < 0.25 ? 'acceptable' : 'poor';
+}
+
+function resultLabel(result: SportBacktestResult): string {
+  const base = SPORT_LABELS[result.sport] || result.sport.toUpperCase();
+  return result.variant ? `${base} (${result.variant})` : base;
 }
 
 function sourceRow(label: string, m: SourceMetrics | null): string {
@@ -66,7 +75,7 @@ export function renderBacktestReport(results: SportBacktestResult[], meta: Repor
 
   for (const result of results) {
     const ens = result.sources.ensemble;
-    const label = SPORT_LABELS[result.sport] || result.sport.toUpperCase();
+    const label = resultLabel(result);
     if (!ens) {
       lines.push(`| ${label} | 0 | — | — | — | — | — | insufficient data |`);
       continue;
@@ -92,9 +101,15 @@ export function renderBacktestReport(results: SportBacktestResult[], meta: Repor
 
   // ---- Per-sport detail ----
   for (const result of results) {
-    const label = SPORT_LABELS[result.sport] || result.sport.toUpperCase();
+    const label = resultLabel(result);
     lines.push(`## ${label}`);
     lines.push('');
+    if (result.options.regression.features.length !== 4 || result.options.ensembleWeights) {
+      lines.push(`- Variant config: features [${result.options.regression.features.join(', ')}]` +
+        (result.options.ensembleWeights
+          ? `, blend elo=${result.options.ensembleWeights.elo}/reg=${result.options.ensembleWeights.regression}`
+          : ''));
+    }
 
     const c = result.counts;
     lines.push(`- Games in dataset: ${c.totalGames} (replayed ${c.replayed}, skipped ${c.skippedNoScore} score-less)`);
@@ -156,18 +171,92 @@ export function renderBacktestReport(results: SportBacktestResult[], meta: Repor
   // ---- Honest limitations ----
   lines.push('## Limitations');
   lines.push('');
-  lines.push('- The cache holds roughly one season per sport (less for NFL/CFB), so small-sample');
-  lines.push('  sports have wide confidence intervals — read the CI column, not just the point estimate.');
-  lines.push('- Cache coverage is thin before January 2026, so graded games concentrate in the');
-  lines.push('  2026 portion of each season — treat these as current-season measurements, not');
-  lines.push('  multi-season averages.');
-  lines.push('- Elo carries across the season boundary inside the cache window, and the earliest');
-  lines.push('  weeks lean on the warm-up gate rather than mature ratings.');
-  lines.push('- No injuries, lineups, travel, or market odds: this is the pure statistical core.');
-  lines.push('- Neutral-site games get no home-Elo bonus here (matches the Elo updater; the live');
-  lines.push('  `predictGame` currently always adds the bonus — a known discrepancy this backtest sidesteps).');
-  lines.push('- Teams are keyed by ESPN id, so the live fuzzy team-name matching layer is not measured here.');
-  lines.push('');
+  lines.push(renderLimitations());
 
   return `${lines.join('\n')}\n`;
 }
+
+function renderLimitations(): string {
+  return [
+    '- Sample sizes differ by sport (NFL/CFB extended by the ESPN history backfill; the',
+    '  rest are roughly one cached season) — read the CI column, not just the point estimate.',
+    '- Cache coverage is thin before January 2026 for NBA/NHL/NCAAB/MLB, so their graded',
+    '  games concentrate in the 2026 portion of each season.',
+    '- Elo carries across season boundaries inside each dataset with no offseason',
+    '  regression-to-mean; the earliest weeks lean on the warm-up gate instead.',
+    '- No injuries, lineups, travel, or market odds: this is the pure statistical core',
+    '  (MLB variants add announced probable starters — pre-game knowledge only).',
+    '- Teams are keyed by ESPN id, so the live fuzzy team-name matching layer is not',
+    '  measured here.',
+  ].join('\n');
+}
+
+/** Markdown section for the 3-way soccer backtest, appended by the CLI */
+export function renderSoccerReport(leagues: SoccerLeagueResult[]): string {
+  const lines: string[] = [];
+  const graded = leagues.filter(l => l.model && l.model.n >= 50);
+  const aggregate = aggregateSoccerModelMetrics(leagues);
+
+  lines.push('## Soccer (3-way: home / draw / away)');
+  lines.push('');
+  lines.push('Walk-forward Poisson attack/defense model (the production `simulateSoccerMatch`');
+  lines.push('shape, rebuilt incrementally so every match is predicted from strictly earlier');
+  lines.push('matches in its league). Grading is 3-way — a coin has no place here: RPS is the');
+  lines.push('soccer-standard ordered score (0 = perfect; lower is better), multiclass Brier');
+  lines.push('ranges 0-2 with 0.667 for uniform 1/3 guesses.');
+  lines.push('');
+
+  if (aggregate) {
+    lines.push(`**Aggregate over ${aggregate.n} graded matches:** accuracy ${pct(aggregate.accuracy)},`);
+    lines.push(`RPS ${num(aggregate.rps)}, log loss ${num(aggregate.logLoss)}, multiclass Brier ${num(aggregate.brier)}.`);
+    lines.push(`Draw probability mass ${pct(aggregate.drawShare.predicted)} vs actual draw rate ${pct(aggregate.drawShare.actual)}` +
+      ` (picked draw as most likely ${aggregate.drawShare.pickedDraws}×).`);
+    lines.push('');
+  }
+
+  lines.push('| League | Graded | Model acc | Freq baseline acc | Model RPS | Baseline RPS | Log loss | Draws actual |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const league of graded.sort((a, b) => (b.model?.n ?? 0) - (a.model?.n ?? 0))) {
+    const m = league.model!;
+    const freq = league.leagueFrequencyBaseline;
+    lines.push([
+      `| ${league.leagueCode}`,
+      `${m.n}`,
+      `${pct(m.accuracy)}`,
+      `${pct(freq?.accuracy ?? null)}`,
+      `${num(m.rps)}`,
+      `${num(freq?.rps ?? null)}`,
+      `${num(m.logLoss)}`,
+      `${pct(league.actualRates.draw)} |`,
+    ].join(' | '));
+  }
+  lines.push('');
+
+  const small = leagues.filter(l => !l.model || l.model.n < 50);
+  if (small.length > 0) {
+    lines.push(`*${small.length} league(s) below 50 graded matches omitted from the table ` +
+      `(${small.map(l => l.leagueCode).join(', ')}) — still counted in the aggregate.*`);
+    lines.push('');
+  }
+
+  if (aggregate && aggregate.homeCalibration.length > 0) {
+    lines.push('### Home-win calibration (aggregate)');
+    lines.push('');
+    lines.push('| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |');
+    lines.push('| --- | --- | --- | --- | --- |');
+    for (const bin of aggregate.homeCalibration) {
+      lines.push(`| ${pct(bin.range[0], 0)}–${pct(bin.range[1], 0)} | ${bin.count} | ${pct(bin.avgForecast)} | ${pct(bin.observedRate)} | ${pct(bin.gap)} |`);
+    }
+    lines.push('');
+  }
+
+  lines.push('*Goals-only model (no xG, no lineups); leagues are independent pools, so');
+  lines.push('cross-competition form is invisible; cup fields mix divisions. Draws are the');
+  lines.push('known hard class — argmax rarely picks them, which the draw-mass line above');
+  lines.push('makes explicit rather than hiding.*');
+  lines.push('');
+
+  return lines.join('\n');
+}
+
+export type { ThreeWayMetrics };

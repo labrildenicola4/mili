@@ -13,7 +13,10 @@
 //
 // Run: npm run backtest:selftest
 
-import { runWalkForwardBacktest, computeSourceMetrics } from '../dist/backtest.mjs';
+import {
+  runWalkForwardBacktest, computeSourceMetrics,
+  runSoccerBacktest, computeThreeWayMetrics, PitcherQualityTracker,
+} from '../dist/backtest.mjs';
 
 let failures = 0;
 function check(label, condition, detail = '') {
@@ -196,6 +199,114 @@ console.log('Metrics:');
   const expectedLogLoss = -(Math.log(0.8) + Math.log(0.7) + Math.log(0.4) + Math.log(0.6)) / 4;
   check('log loss matches', approxEqual(metrics.logLoss, expectedLogLoss, 1e-6), `got ${metrics.logLoss}`);
   check('empty input returns null', computeSourceMetrics([]) === null);
+}
+
+// ---------------------------------------------------------------
+// 6. Three-way metrics: hand-computed single point
+//    p=[0.5,0.3,0.2], home wins: logloss=-ln(0.5), brier=0.25+0.09+0.04,
+//    RPS = ((0.5-1)^2 + (0.8-1)^2)/2 = 0.145
+// ---------------------------------------------------------------
+console.log('Soccer 3-way metrics:');
+{
+  const metrics = computeThreeWayMetrics([{ p: [0.5, 0.3, 0.2], outcome: 'home' }]);
+  check('accuracy 1.0 (argmax home)', metrics.accuracy === 1);
+  check('log loss = -ln(0.5)', approxEqual(metrics.logLoss, Math.log(2), 1e-9), `got ${metrics.logLoss}`);
+  check('multiclass Brier 0.38', approxEqual(metrics.brier, 0.38, 1e-9), `got ${metrics.brier}`);
+  check('RPS 0.145', approxEqual(metrics.rps, 0.145, 1e-9), `got ${metrics.rps}`);
+  check('empty input returns null', computeThreeWayMetrics([]) === null);
+}
+
+// ---------------------------------------------------------------
+// 7. Soccer engine: probabilities, warm-up, prefix invariance, determinism
+// ---------------------------------------------------------------
+console.log('Soccer engine:');
+{
+  // 6 teams, deterministic scores: strong teams score more (LCG noise)
+  let seed = 7;
+  function rand() {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const strength = [0.7, 0.95, 1.1, 1.2, 1.45, 1.75]; // attack multipliers
+  const fixtures = [];
+  let index = 0;
+  for (let round = 0; round < 8; round += 1) {
+    for (let a = 0; a < 6; a += 1) {
+      for (let b = 0; b < 6; b += 1) {
+        if (a === b || (a + b + round) % 2 === 0) continue;
+        const month = 8 + Math.floor(index / 60);
+        const day = 1 + (index % 28);
+        fixtures.push({
+          fixtureId: `s${index}`,
+          date: `2025-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+          leagueCode: 'TEST',
+          homeTeamId: `t${a}`, awayTeamId: `t${b}`,
+          homeTeamName: `t${a}`, awayTeamName: `t${b}`,
+          homeScore: Math.round(1.5 * strength[a] + rand()),
+          awayScore: Math.round(1.2 * strength[b] + rand()),
+        });
+        index += 1;
+      }
+    }
+  }
+  fixtures.sort((x, y) => x.date.localeCompare(y.date) || x.fixtureId.localeCompare(y.fixtureId));
+
+  const full = runSoccerBacktest('TEST', fixtures);
+  check('probabilities sum to 1 on every prediction',
+    full.predictions.every(p => Math.abs(p.pHome + p.pDraw + p.pAway - 1) < 2e-3));
+  check('graded + warm-up = replayed',
+    full.counts.graded + full.counts.skippedWarmup === full.counts.replayed);
+  check('warm-up respected (first matches ungraded)', full.predictions[0].graded === false);
+
+  const k = fixtures.length - 1;
+  const prefix = runSoccerBacktest('TEST', fixtures.slice(0, k + 1));
+  check('prefix invariance (no lookahead)',
+    JSON.stringify(full.predictions[k]) === JSON.stringify(prefix.predictions[k]));
+
+  const rerun = runSoccerBacktest('TEST', fixtures);
+  check('determinism', JSON.stringify(full) === JSON.stringify(rerun));
+
+  // Strong home attack vs weak away: home prob should clearly exceed away
+  const late = full.predictions.filter(p => p.graded && p.homeTeam === 't5' && p.awayTeam === 't0');
+  check('engineered strong team favored at home',
+    late.length > 0 && late.every(p => p.pHome > p.pAway),
+    `matches=${late.length}`);
+
+  const uniform = full.uniformBaseline;
+  check('uniform baseline Brier = 2/3', uniform && approxEqual(uniform.brier, 2 / 3, 1e-9),
+    uniform ? `got ${uniform.brier}` : 'null');
+}
+
+// ---------------------------------------------------------------
+// 8. Pitcher quality tracker: property checks
+// ---------------------------------------------------------------
+console.log('Pitcher tracker:');
+{
+  // League filler so the min-league-innings gate opens; pitcher 1 is an ace
+  // (high K, no HR), pitcher 2 is bad (HRs, walks), pitcher 3 is an ace with
+  // few innings (shrinkage should mute them vs pitcher 1).
+  const logs = [];
+  for (let i = 0; i < 40; i += 1) {
+    logs.push({ pitcherId: 900 + (i % 10), date: '2026-04-05', ipOuts: 18, hr: 1, bb: 2, so: 5, er: 3 });
+  }
+  for (let i = 0; i < 8; i += 1) {
+    logs.push({ pitcherId: 1, date: '2026-04-10', ipOuts: 18, hr: 0, bb: 1, so: 9, er: 1 });
+    logs.push({ pitcherId: 2, date: '2026-04-10', ipOuts: 15, hr: 2, bb: 4, so: 2, er: 5 });
+  }
+  logs.push({ pitcherId: 3, date: '2026-04-10', ipOuts: 18, hr: 0, bb: 1, so: 9, er: 1 });
+
+  const tracker = new PitcherQualityTracker(logs);
+  tracker.advanceTo('2026-04-01');
+  check('quality 0 before any appearances consumed', tracker.quality(1) === 0);
+
+  tracker.advanceTo('2026-05-01');
+  const ace = tracker.quality(1);
+  const bad = tracker.quality(2);
+  const shortAce = tracker.quality(3);
+  check('ace positive, bad pitcher negative', ace > 0 && bad < 0, `ace=${ace.toFixed(3)} bad=${bad.toFixed(3)}`);
+  check('shrinkage: short-sample ace muted vs full-sample ace',
+    shortAce > 0 && shortAce < ace, `short=${shortAce.toFixed(3)} full=${ace.toFixed(3)}`);
+  check('unknown pitcher reads 0', tracker.quality(777) === 0 && tracker.quality(null) === 0);
 }
 
 console.log('');

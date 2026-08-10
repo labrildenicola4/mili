@@ -54,4 +54,15 @@ export default defineConfig([
     sourcemap: true,
     clean: false,
   },
+  // Math core — zero-dependency statistical library, exposed for unit tests
+  // (scripts/tests/) and standalone consumers
+  {
+    entry: { math: 'src/lib/math/index.ts' },
+    format: ['esm', 'cjs'],
+    dts: { tsconfig: 'tsconfig.lib.json' },
+    tsconfig: 'tsconfig.lib.json',
+    splitting: false,
+    sourcemap: true,
+    clean: false,
+  },
 ]);

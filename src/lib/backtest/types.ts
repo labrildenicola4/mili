@@ -13,6 +13,12 @@ export interface BacktestGame {
   homeScore: number;
   awayScore: number;
   neutralSite?: boolean | null;
+  /**
+   * Pre-game-known extra features (e.g. pitcherFipDiff from announced
+   * probables). Only keys named in RegressionOptions.features are used;
+   * missing keys read as 0 (league average).
+   */
+  extras?: Record<string, number>;
 }
 
 export interface RegressionOptions {
@@ -25,12 +31,28 @@ export interface RegressionOptions {
   refitEvery: number;
   /** IRLS iteration cap (mirrors production) */
   maxIter: number;
+  /**
+   * Feature vector, by name. Base features: eloDiff, momentumDiff,
+   * marginDiff, pythLuckDiff. Any other name reads from game.extras.
+   */
+  features: string[];
+}
+
+export interface EnsembleWeights {
+  elo: number;
+  regression: number;
 }
 
 export interface BacktestOptions {
   /** Both teams need this many completed prior games before a prediction is graded */
   minPriorGames: number;
   regression: RegressionOptions;
+  /**
+   * Blend weights. Defaults to the production per-sport weights
+   * (src/lib/model/weights.ts). regression=0 means the ensemble is Elo-only
+   * while the regression source is still trained and reported for comparison.
+   */
+  ensembleWeights?: EnsembleWeights;
 }
 
 /** Per-game walk-forward prediction record. Probabilities are P(home win). */
@@ -100,6 +122,8 @@ export interface SourceMetrics {
 export interface SportBacktestResult {
   sport: string;
   sportType: string;
+  /** CLI-set label distinguishing model variants (e.g. "pitcher-adjusted") */
+  variant?: string;
   options: BacktestOptions;
   counts: {
     totalGames: number;
