@@ -209,18 +209,111 @@ function runFootball(sport, games, options) {
     ...options,
     seasonRegression: SEASON_REGRESSION,
   });
+  // Rich features: the consistency/close-game signals production computes
+  // but never trains on, now walk-forward inside the engine
+  const rich = runWalkForwardBacktest(sport, games, {
+    ...options,
+    seasonRegression: SEASON_REGRESSION,
+    regression: {
+      ...(options?.regression || {}),
+      features: [...BASE_FEATURE_NAMES, 'marginStdDevDiff', 'oneScoreWinPctDiff'],
+    },
+  });
+  rich.variant = 'rich features';
   const raw = runWalkForwardBacktest(sport, games, options);
   raw.variant = 'raw multi-season elo';
-  return [regressed, raw];
+  return [regressed, rich, raw];
 }
 
-// Soccer model variants: expanding average (production shape), recency
-// decay (~11-match half-life), and decay + home/away-split strengths
+// Soccer model variants. Decay (RPS 0.2108) and home/away split (0.2149)
+// measured worse than expanding (0.2102) on Aug 2026 data and were dropped
+// from the panel; xG blends team strengths with Understat expected goals
+// where covered (big-5 leagues via scripts/backfill-understat-xg.mjs).
 const SOCCER_VARIANTS = [
   { label: 'expanding (production)', options: {} },
-  { label: 'decay 0.94', options: { decay: 0.94 } },
-  { label: 'decay + home/away split', options: { decay: 0.94, homeAwaySplit: true } },
+  { label: 'xg-blend 0.7', options: { xgWeight: 0.7 } },
 ];
+
+function normalizeName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Attach Understat homeXg/awayXg to fixtures (in place). Returns coverage. */
+async function attachXg(supabase, byLeague) {
+  const xgRows = await fetchAllRows(
+    supabase, 'mili_soccer_xg', 'league_code, team_name, match_date, h_a, xg, xga',
+    q => q.eq('h_a', 'h').order('match_date', { ascending: true }).order('team_name', { ascending: true }),
+  );
+  if (xgRows.length === 0) return { attached: 0, fixtures: 0, unmatchedTeams: [] };
+
+  // league -> normalized Understat team names (for fuzzy resolution)
+  const understatTeams = new Map();
+  const xgByKey = new Map(); // league|date|normHomeTeam -> {homeXg, awayXg}
+  for (const row of xgRows) {
+    const norm = normalizeName(row.team_name);
+    if (!understatTeams.has(row.league_code)) understatTeams.set(row.league_code, new Set());
+    understatTeams.get(row.league_code).add(norm);
+    xgByKey.set(`${row.league_code}|${row.match_date}|${norm}`, {
+      homeXg: row.xg != null ? Number(row.xg) : null,
+      awayXg: row.xga != null ? Number(row.xga) : null,
+    });
+  }
+
+  // Resolve a fixtures_cache name to the Understat name, cached per league.
+  // Exact normalized match first; else a UNIQUE 5+-char token-prefix overlap
+  // ("Wolves" ~ "Wolverhampton Wanderers"); ambiguity means no match.
+  const resolutionCache = new Map();
+  const unmatchedTeams = new Set();
+  function resolve(leagueCode, fixtureName) {
+    const cacheKey = `${leagueCode}|${fixtureName}`;
+    if (resolutionCache.has(cacheKey)) return resolutionCache.get(cacheKey);
+    const candidates = understatTeams.get(leagueCode);
+    const norm = normalizeName(fixtureName);
+    let resolved = null;
+    if (candidates) {
+      if (candidates.has(norm)) {
+        resolved = norm;
+      } else {
+        const fixtureTokens = norm.split(' ').filter(t => t.length >= 5);
+        const hits = [];
+        for (const candidate of candidates) {
+          const candidateTokens = candidate.split(' ');
+          const overlap = fixtureTokens.some(ft => candidateTokens.some(ct =>
+            ct.slice(0, 5) === ft.slice(0, 5)));
+          if (overlap) hits.push(candidate);
+        }
+        if (hits.length === 1) resolved = hits[0];
+      }
+    }
+    if (!resolved && candidates) unmatchedTeams.add(`${leagueCode}:${fixtureName}`);
+    resolutionCache.set(cacheKey, resolved);
+    return resolved;
+  }
+
+  let attached = 0;
+  let fixtures = 0;
+  for (const [leagueCode, list] of byLeague) {
+    if (!understatTeams.has(leagueCode)) continue;
+    for (const fixture of list) {
+      fixtures += 1;
+      const homeNorm = resolve(leagueCode, fixture.homeTeamName);
+      if (!homeNorm) continue;
+      const xg = xgByKey.get(`${leagueCode}|${fixture.date}|${homeNorm}`);
+      if (xg && xg.homeXg != null && xg.awayXg != null) {
+        fixture.homeXg = xg.homeXg;
+        fixture.awayXg = xg.awayXg;
+        attached += 1;
+      }
+    }
+  }
+  return { attached, fixtures, unmatchedTeams: Array.from(unmatchedTeams) };
+}
 
 async function runSoccer(supabase) {
   const rows = await fetchAllRows(
@@ -255,6 +348,12 @@ async function runSoccer(supabase) {
 
   const leagues = Array.from(byLeague.entries()).sort()
     .filter(([, fixtures]) => fixtures.length >= MIN_LEAGUE_FIXTURES);
+
+  const coverage = await attachXg(supabase, new Map(leagues));
+  process.stderr.write(`xG attached ${coverage.attached} fixtures` +
+    (coverage.unmatchedTeams.length
+      ? `; unmatched teams: ${coverage.unmatchedTeams.slice(0, 10).join(', ')}${coverage.unmatchedTeams.length > 10 ? '…' : ''}`
+      : '') + '. ');
 
   // Run every variant over every league; pick the winner by aggregate RPS
   const variantRuns = SOCCER_VARIANTS.map(({ label, options }) => {

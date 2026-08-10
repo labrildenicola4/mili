@@ -439,6 +439,89 @@ console.log('Pitcher vs-rotation feature:');
     extras.pitcherFipDiff > 0, `got ${extras?.pitcherFipDiff}`);
 }
 
+// ---------------------------------------------------------------
+// 12. Soccer xG blend: identity at weight 0; xG separates identical scorelines
+// ---------------------------------------------------------------
+console.log('Soccer xG blend:');
+{
+  // X and Y have IDENTICAL results (five 0-0 home draws vs Z) but X generated
+  // 2.5 xG per match while Y generated 0.3 — only xG can tell them apart.
+  const soccerGame = (id, date, home, away, hs, as, homeXg, awayXg) => ({
+    fixtureId: id, date, leagueCode: 'XGT',
+    homeTeamId: home, awayTeamId: away, homeTeamName: home, awayTeamName: away,
+    homeScore: hs, awayScore: as, homeXg, awayXg,
+  });
+  const fixtures = [];
+  for (let i = 0; i < 5; i += 1) {
+    fixtures.push(soccerGame(`x${i}`, `2025-09-${String(2 + i * 2).padStart(2, '0')}`, 'X', 'Z', 0, 0, 2.5, 0.5));
+    fixtures.push(soccerGame(`y${i}`, `2025-09-${String(3 + i * 2).padStart(2, '0')}`, 'Y', 'Z', 0, 0, 0.3, 0.5));
+  }
+  fixtures.push(soccerGame('fx', '2025-10-01', 'X', 'Z', 1, 0, null, null));
+  fixtures.push(soccerGame('fy', '2025-10-02', 'Y', 'Z', 1, 0, null, null));
+
+  const goalsOnly = runSoccerBacktest('XGT', fixtures);
+  const noXgData = runSoccerBacktest('XGT', fixtures.map(f => ({ ...f, homeXg: null, awayXg: null })));
+  check('xgWeight=0 ignores xG entirely (identity guard)',
+    JSON.stringify(goalsOnly.predictions) === JSON.stringify(noXgData.predictions));
+
+  const blended = runSoccerBacktest('XGT', fixtures, { xgWeight: 0.9 });
+  const finalX = blended.predictions.find(p => p.fixtureId === 'fx');
+  const finalY = blended.predictions.find(p => p.fixtureId === 'fy');
+  const plainX = goalsOnly.predictions.find(p => p.fixtureId === 'fx');
+  const plainY = goalsOnly.predictions.find(p => p.fixtureId === 'fy');
+  // Not exactly equal — Z's state evolves between X's and Y's matches — but
+  // goals alone see near-identical teams, while xG opens a real gap for X
+  check('goals-only sees X and Y as near-identical (gap < 0.03)',
+    Math.abs(plainX.pHome - plainY.pHome) < 0.03,
+    `X=${plainX.pHome} Y=${plainY.pHome}`);
+  check('xG blend favors the high-xG side (X over Y by > 0.02)',
+    finalX.pHome - finalY.pHome > 0.02,
+    `X=${finalX.pHome} Y=${finalY.pHome}`);
+  check('xG widens the X-vs-Y gap versus goals-only',
+    (finalX.pHome - finalY.pHome) > (plainX.pHome - plainY.pHome) + 0.02);
+}
+
+// ---------------------------------------------------------------
+// 13. Football rich features: engine-computed, deterministic, no lookahead
+// ---------------------------------------------------------------
+console.log('Football rich features:');
+{
+  let seed = 42;
+  function rand() {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const teams = ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7'];
+  const strength = { t0: 0, t1: 2, t2: 4, t3: 6, t4: 8, t5: 10, t6: 12, t7: 14 };
+  const games = [];
+  for (let i = 0; i < 160; i += 1) {
+    const h = i % 8;
+    let a = (i * 3 + 1) % 8;
+    if (a === h) a = (a + 1) % 8;
+    let hs = Math.round(104 + strength[teams[h]] + rand() * 14);
+    const as_ = Math.round(100 + strength[teams[a]] + rand() * 14);
+    if (hs === as_) hs += 1;
+    games.push(game({
+      gameId: `rf${i}`,
+      date: `2025-${String(11 + Math.floor(i / 60)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
+      homeTeamId: teams[h], awayTeamId: teams[a], homeScore: hs, awayScore: as_,
+    }));
+  }
+  const richOptions = {
+    regression: { features: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'marginStdDevDiff', 'oneScoreWinPctDiff'] },
+  };
+  const rich = runWalkForwardBacktest('nfl', games, richOptions);
+  check('rich-feature regression trains and covers games',
+    rich.regressionInfo.refits >= 1 && rich.regressionInfo.coverage > 0,
+    `refits=${rich.regressionInfo.refits}`);
+  const k = games.length - 1;
+  const richPrefix = runWalkForwardBacktest('nfl', games.slice(0, k + 1), richOptions);
+  check('rich features keep prefix invariance',
+    JSON.stringify(rich.predictions[k]) === JSON.stringify(richPrefix.predictions[k]));
+  check('rich features deterministic',
+    JSON.stringify(rich) === JSON.stringify(runWalkForwardBacktest('nfl', games, richOptions)));
+}
+
 console.log('');
 if (failures > 0) {
   console.error(`${failures} check(s) FAILED`);

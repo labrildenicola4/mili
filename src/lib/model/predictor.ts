@@ -106,15 +106,16 @@ const ELO_HOME_ADVANTAGE: Record<string, number> = {
   nba: 65, nfl: 50, mlb: 30, ncaab: 65, cfb: 75, nhl: 40,
 };
 
-/** Feature names used for training, by sport (keep count low to avoid overfitting on ~500 games) */
-const TRAINING_FEATURES: Record<string, string[]> = {
-  nba: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'netRatingDiff', 'shotQualityDiff', 'clutchEdgeDiff'],
-  nfl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff', 'marginStdDevDiff'],
-  mlb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
-  ncaab: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
-  cfb: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
-  nhl: ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'],
-};
+/**
+ * Features the regression trains on — and therefore the ONLY features it may
+ * predict with. Sport-specific metrics (shot quality, clutch, consistency)
+ * feed the keyFactors narrative but are NOT appended to the model input: an
+ * earlier version computed them at prediction time and then sliced/padded the
+ * vector to fit the trained shape, silently discarding them. Widening this
+ * list requires training with the same features (the walk-forward engine in
+ * src/lib/backtest measures such variants before anything ships here).
+ */
+const TRAINING_FEATURE_NAMES = ['eloDiff', 'momentumDiff', 'marginDiff', 'pythLuckDiff'];
 
 function normalizeTeamName(value: string): string {
   return String(value || '')
@@ -427,40 +428,6 @@ async function extractFeatures(
 const modelCache = new Map<string, { model: LogisticRegressionModel; trainedAt: number; sampleSize: number }>();
 const MODEL_TTL = 60 * 60 * 1000; // 1 hour
 
-/**
- * Build the feature array for a single game from raw data.
- * Used for both training and prediction.
- */
-function buildFeatureArray(
-  sport: string,
-  eloDiff: number,
-  momentumDiff: number,
-  marginDiff: number,
-  pythLuckDiff: number,
-  sportFeatures?: SportFeatures | null,
-): number[] {
-  const featureNames = TRAINING_FEATURES[sport] || TRAINING_FEATURES.nba;
-  const features: number[] = [eloDiff, momentumDiff, marginDiff, pythLuckDiff];
-
-  // Add sport-specific features if this sport uses them
-  if (sportFeatures) {
-    if (featureNames.includes('netRatingDiff') && sportFeatures.netRatingDiff != null) {
-      features.push(sportFeatures.netRatingDiff);
-    }
-    if (featureNames.includes('shotQualityDiff') && sportFeatures.shotQualityDiff != null) {
-      features.push(sportFeatures.shotQualityDiff);
-    }
-    if (featureNames.includes('clutchEdgeDiff') && sportFeatures.clutchEdgeDiff != null) {
-      features.push(sportFeatures.clutchEdgeDiff);
-    }
-    if (featureNames.includes('marginStdDevDiff') && sportFeatures.marginStdDevDiff != null) {
-      features.push(sportFeatures.marginStdDevDiff);
-    }
-  }
-
-  return features;
-}
-
 async function getOrTrainModel(
   supabase: SupabaseClient,
   sport: string,
@@ -553,22 +520,15 @@ async function getOrTrainModel(
     const marginDiff = homeMargin.avgMargin - awayMargin.avgMargin;
     const pythLuckDiff = homeMargin.luck - awayMargin.luck;
 
-    // Build feature array (sport-specific features not available for training set without extra queries)
-    const featureRow = buildFeatureArray(sport, eloDiff, momentumDiff, marginDiff, pythLuckDiff);
-
-    X.push(featureRow);
+    X.push([eloDiff, momentumDiff, marginDiff, pythLuckDiff]);
     y.push((g.home_score ?? 0) > (g.away_score ?? 0) ? 1 : 0);
   }
 
   if (X.length < 30) return null;
 
-  const featureNames = TRAINING_FEATURES[sport] || TRAINING_FEATURES.nba;
-  // Only use base features for training (sport-specific requires per-team queries, too expensive for 500 games)
-  const baseFeatureNames = featureNames.slice(0, 4); // eloDiff, momentumDiff, marginDiff, pythLuckDiff
-
   try {
     const model = fitLogistic(X, y, {
-      featureNames: baseFeatureNames,
+      featureNames: TRAINING_FEATURE_NAMES,
       maxIter: 25,
     });
 
@@ -643,25 +603,18 @@ export async function predictGame(
   if (trained) {
     try {
       const pythLuckDiff = features.pythLuckHome - features.pythLuckAway;
-      const predictionFeatures = buildFeatureArray(
-        sport,
+      // Exactly the features the model was trained on, in training order.
+      // Sport-specific metrics stay out of this vector (see
+      // TRAINING_FEATURE_NAMES) — they inform keyFactors, not coefficients
+      // the model never learned.
+      const predictionFeatures = [
         features.eloDiff + (injuryAdjustments?.home ?? 0) - (injuryAdjustments?.away ?? 0),
         features.momentumDiff,
         features.marginDiff,
         pythLuckDiff,
-        features.sportSpecific,
-      );
-      const expectedFeatureCount =
-        trained.model.normParams?.means.length ??
-        Math.max(0, trained.model.coefficients.length - 1);
-      const alignedFeatures = predictionFeatures.length >= expectedFeatureCount
-        ? predictionFeatures.slice(0, expectedFeatureCount)
-        : [
-          ...predictionFeatures,
-          ...new Array(expectedFeatureCount - predictionFeatures.length).fill(0),
-        ];
+      ];
 
-      regressionPrediction = predictLogistic(trained.model, alignedFeatures);
+      regressionPrediction = predictLogistic(trained.model, predictionFeatures);
 
       if (
         Number.isFinite(regressionPrediction.probability) &&

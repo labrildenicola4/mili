@@ -23,8 +23,10 @@
 | NHL | 580 | 57.9% | 52.2% | +5.7 pts | 0.2445 | 0.021 | acceptable |
 | NCAA Basketball | 1709 | 65.2% | 59.8% | +5.4 pts | 0.2145 | 0.102 | acceptable |
 | College Football | 1306 | 69.7% | 63.8% | +5.9 pts | 0.1945 | 0.198 | good |
+| College Football (rich features) | 1306 | 69.6% | 63.8% | +5.8 pts | 0.1945 | 0.198 | good |
 | College Football (raw multi-season elo) | 1306 | 69.7% | 63.8% | +5.9 pts | 0.1952 | 0.195 | good |
 | NFL | 772 | 65.0% | 54.9% | +10.1 pts | 0.2215 | 0.102 | acceptable |
+| NFL (rich features) | 772 | 64.4% | 54.9% | +9.5 pts | 0.2223 | 0.099 | acceptable |
 | NFL (raw multi-season elo) | 772 | 65.2% | 54.9% | +10.2 pts | 0.2236 | 0.094 | acceptable |
 
 *Home-pick baseline = the home team's win rate over the graded games (what "always
@@ -246,7 +248,7 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 
 | Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Elo | 2268 | 54.2% (1230-1038) | 52.5%–56.0% | 0.2493 | -0.001 | 0.6921 | 3.03% |
+| Elo | 2268 | 54.2% (1230-1038) | 51.1%–54.5% | 0.2493 | -0.001 | 0.6921 | 3.03% |
 | Regression | 2218 | 52.2% (1157-1061) | 51.1%–54.5% | 0.2519 | -0.012 | 0.6975 | 3.40% |
 | **Ensemble** | 2268 | 53.5% (1213-1055) | 51.1%–54.5% | 0.2492 | -0.000 | 0.6916 | 2.18% |
 | Home-rate baseline | 2268 | 52.8% (1198-1070) | 51.1%–54.5% | 0.2495 | -0.002 | 0.6921 | 0.96% |
@@ -432,6 +434,60 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | 2025-12 | 45 | 42.2% | 0.2429 |
 | 2026-01 | 11 | 81.8% | 0.1815 |
 
+## College Football (rich features)
+
+- Variant config: features [eloDiff, momentumDiff, marginDiff, pythLuckDiff, marginStdDevDiff, oneScoreWinPctDiff]
+- Games in dataset: 1853 (replayed 1853, skipped 0 score-less)
+- Graded: 1306 — warm-up excluded 547 (either team under 5 prior games)
+- Home win rate (graded window basis): 63.8%
+- Regression: 26 refits over 1306 training rows; active for 1256/1306 graded games
+
+| Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Elo | 1306 | 68.5% (895-411) | 66.4%–70.6% | 0.1967 | 0.188 | 0.5745 | 3.45% |
+| Regression | 1256 | 69.4% (872-384) | 67.3%–71.6% | 0.1974 | 0.185 | 0.5754 | 2.35% |
+| **Ensemble** | 1306 | 69.6% (909-397) | 67.5%–71.7% | 0.1945 | 0.198 | 0.5688 | 1.78% |
+| Home-rate baseline | 1306 | 58.7% (767-539) | 56.5%–61.0% | 0.2471 | -0.019 | 0.6880 | 6.69% |
+
+### Calibration (ensemble)
+
+| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
+| --- | --- | --- | --- | --- |
+| 0%–10% | 5 | 5.9% | 0.0% | 5.9% |
+| 10%–20% | 32 | 16.9% | 18.8% | 1.8% |
+| 20%–30% | 78 | 25.7% | 20.5% | 5.2% |
+| 30%–40% | 133 | 35.1% | 33.8% | 1.3% |
+| 40%–50% | 176 | 45.0% | 42.0% | 3.0% |
+| 50%–60% | 242 | 54.9% | 54.5% | 0.4% |
+| 60%–70% | 224 | 65.0% | 66.1% | 1.0% |
+| 70%–80% | 201 | 74.8% | 75.1% | 0.3% |
+| 80%–90% | 163 | 85.4% | 87.7% | 2.3% |
+| 90%–100% | 52 | 93.1% | 100.0% | 6.9% |
+
+### Accuracy by pick confidence (ensemble)
+
+| Confidence | n | Accuracy | Avg confidence |
+| --- | --- | --- | --- |
+| 50%–55% | 218 | 52.3% | 52.5% |
+| 55%–65% | 382 | 62.6% | 59.9% |
+| 65%–75% | 335 | 68.7% | 69.9% |
+| 75%–100% | 371 | 87.9% | 83.9% |
+
+### By month (ensemble)
+
+| Month | n | Accuracy | Brier |
+| --- | --- | --- | --- |
+| 2024-10 | 175 | 68.6% | 0.2022 |
+| 2024-11 | 262 | 66.8% | 0.2070 |
+| 2024-12 | 57 | 66.7% | 0.2164 |
+| 2025-01 | 11 | 72.7% | 0.2003 |
+| 2025-08 | 46 | 67.4% | 0.2236 |
+| 2025-09 | 194 | 73.2% | 0.1823 |
+| 2025-10 | 225 | 72.9% | 0.1800 |
+| 2025-11 | 280 | 71.8% | 0.1818 |
+| 2025-12 | 45 | 48.9% | 0.2400 |
+| 2026-01 | 11 | 72.7% | 0.1787 |
+
 ## College Football (raw multi-season elo)
 
 - Games in dataset: 1853 (replayed 1853, skipped 0 score-less)
@@ -545,6 +601,67 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 | 2026-01 | 28 | 64.3% | 0.2196 |
 | 2026-02 | 1 | 100.0% | 0.1697 |
 
+## NFL (rich features)
+
+- Variant config: features [eloDiff, momentumDiff, marginDiff, pythLuckDiff, marginStdDevDiff, oneScoreWinPctDiff]
+- Games in dataset: 855 (replayed 855, skipped 0 score-less)
+- Graded: 772 — warm-up excluded 82 (either team under 5 prior games), tied finals excluded 1
+- Home win rate (graded window basis): 54.9%
+- Regression: 15 refits over 773 training rows; active for 722/772 graded games
+
+| Source | n | Accuracy | 90% CI | Brier | Brier skill | Log loss | ECE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Elo | 772 | 65.5% (506-266) | 62.7%–68.4% | 0.2207 | 0.106 | 0.6330 | 3.95% |
+| Regression | 722 | 64.0% (462-260) | 61.1%–66.9% | 0.2279 | 0.079 | 0.6530 | 4.99% |
+| **Ensemble** | 772 | 64.4% (497-275) | 61.5%–67.2% | 0.2223 | 0.099 | 0.6372 | 4.18% |
+| Home-rate baseline | 772 | 55.2% (426-346) | 52.2%–58.1% | 0.2481 | -0.005 | 0.6893 | 0.47% |
+
+### Calibration (ensemble)
+
+| Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
+| --- | --- | --- | --- | --- |
+| 0%–10% | 1 | 7.4% | 100.0% | 92.6% |
+| 10%–20% | 16 | 15.3% | 31.3% | 15.9% |
+| 20%–30% | 53 | 25.4% | 28.3% | 2.9% |
+| 30%–40% | 83 | 36.0% | 34.9% | 1.0% |
+| 40%–50% | 120 | 45.3% | 44.2% | 1.1% |
+| 50%–60% | 146 | 55.0% | 50.0% | 5.0% |
+| 60%–70% | 134 | 64.5% | 68.7% | 4.2% |
+| 70%–80% | 132 | 74.6% | 71.2% | 3.4% |
+| 80%–90% | 77 | 84.2% | 75.3% | 8.9% |
+| 90%–100% | 10 | 92.2% | 100.0% | 7.8% |
+
+### Accuracy by pick confidence (ensemble)
+
+| Confidence | n | Accuracy | Avg confidence |
+| --- | --- | --- | --- |
+| 50%–55% | 137 | 48.9% | 52.5% |
+| 55%–65% | 265 | 60.4% | 60.0% |
+| 65%–75% | 183 | 71.0% | 70.2% |
+| 75%–100% | 187 | 74.9% | 81.7% |
+
+### By month (ensemble)
+
+| Month | n | Accuracy | Brier |
+| --- | --- | --- | --- |
+| 2023-10 | 40 | 57.5% | 0.2293 |
+| 2023-11 | 58 | 67.2% | 0.2157 |
+| 2023-12 | 75 | 60.0% | 0.2338 |
+| 2024-01 | 29 | 62.1% | 0.2601 |
+| 2024-02 | 1 | 0.0% | 0.3540 |
+| 2024-09 | 63 | 52.4% | 0.2603 |
+| 2024-10 | 60 | 63.3% | 0.2180 |
+| 2024-11 | 60 | 76.7% | 0.1943 |
+| 2024-12 | 73 | 75.3% | 0.1671 |
+| 2025-01 | 28 | 60.7% | 0.2637 |
+| 2025-02 | 1 | 0.0% | 0.2530 |
+| 2025-09 | 63 | 71.4% | 0.2004 |
+| 2025-10 | 58 | 60.3% | 0.2458 |
+| 2025-11 | 70 | 64.3% | 0.2281 |
+| 2025-12 | 64 | 59.4% | 0.2253 |
+| 2026-01 | 28 | 67.9% | 0.2184 |
+| 2026-02 | 1 | 100.0% | 0.1706 |
+
 ## NFL (raw multi-season elo)
 
 - Games in dataset: 855 (replayed 855, skipped 0 score-less)
@@ -622,11 +739,10 @@ always predicting the base rate. Ratings use the thresholds in `src/lib/math/sta
 
 | Variant | Graded | Accuracy | RPS | Log loss | Multiclass Brier |
 | --- | --- | --- | --- | --- | --- |
-| expanding (production) **(best)** | 3493 | 50.2% | 0.2102 | 1.0185 | 0.6101 |
-| decay 0.94 | 3493 | 49.8% | 0.2108 | 1.0198 | 0.6113 |
-| decay + home/away split | 3493 | 48.3% | 0.2149 | 1.0328 | 0.6203 |
+| expanding (production) | 3493 | 50.2% | 0.2102 | 1.0185 | 0.6101 |
+| xg-blend 0.7 **(best)** | 3493 | 50.6% | 0.2095 | 1.0165 | 0.6086 |
 
-Per-league detail below is the best variant by aggregate RPS: **expanding (production)**.
+Per-league detail below is the best variant by aggregate RPS: **xg-blend 0.7**.
 
 ## Soccer (3-way: home / draw / away)
 
@@ -636,21 +752,21 @@ matches in its league). Grading is 3-way — a coin has no place here: RPS is th
 soccer-standard ordered score (0 = perfect; lower is better), multiclass Brier
 ranges 0-2 with 0.667 for uniform 1/3 guesses.
 
-**Aggregate over 3493 graded matches:** accuracy 50.2%,
-RPS 0.2102, log loss 1.0185, multiclass Brier 0.6101.
-Draw probability mass 24.0% vs actual draw rate 25.5% (picked draw as most likely 3×).
+**Aggregate over 3493 graded matches:** accuracy 50.6%,
+RPS 0.2095, log loss 1.0165, multiclass Brier 0.6086.
+Draw probability mass 24.0% vs actual draw rate 25.5% (picked draw as most likely 1×).
 
 | League | Graded | Model acc | Freq baseline acc | Model RPS | Baseline RPS | Log loss | Draws actual |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ELC | 497 | 44.1% | 41.6% | 0.2228 | 0.2314 | 1.0584 | 26.5% |
 | BSA | 367 | 51.0% | 50.7% | 0.2065 | 0.2143 | 1.0153 | 27.0% |
-| PL | 330 | 48.2% | 42.1% | 0.2126 | 0.2297 | 1.0418 | 27.4% |
-| SA | 330 | 50.3% | 38.8% | 0.2061 | 0.2346 | 1.0067 | 26.1% |
-| PD | 329 | 51.7% | 48.9% | 0.2087 | 0.2251 | 1.0001 | 24.5% |
+| PL | 330 | 47.6% | 42.1% | 0.2097 | 0.2297 | 1.0326 | 27.4% |
+| SA | 330 | 53.6% | 38.8% | 0.2054 | 0.2346 | 1.0064 | 26.1% |
+| PD | 329 | 52.6% | 48.9% | 0.2070 | 0.2251 | 0.9973 | 24.5% |
 | DED | 269 | 49.8% | 44.2% | 0.2042 | 0.2273 | 1.0173 | 26.2% |
 | PPL | 266 | 56.4% | 39.1% | 0.1829 | 0.2296 | 0.9545 | 27.8% |
-| BL1 | 261 | 56.3% | 43.7% | 0.1968 | 0.2314 | 0.9903 | 24.7% |
-| FL1 | 260 | 46.9% | 42.7% | 0.2132 | 0.2353 | 1.0330 | 24.6% |
+| BL1 | 261 | 55.6% | 43.7% | 0.1963 | 0.2314 | 0.9882 | 24.7% |
+| FL1 | 260 | 49.6% | 42.7% | 0.2101 | 0.2353 | 1.0237 | 24.6% |
 | MLS | 193 | 47.7% | 47.2% | 0.2305 | 0.2264 | 1.0779 | 23.4% |
 | EL | 106 | 57.5% | 48.1% | 0.2182 | 0.2382 | 0.9770 | 18.1% |
 | CL | 103 | 60.2% | 49.5% | 0.2134 | 0.2369 | 0.9681 | 20.1% |
@@ -663,16 +779,16 @@ Draw probability mass 24.0% vs actual draw rate 25.5% (picked draw as most likel
 
 | Forecast bin | n | Avg forecast | Observed home-win rate | Gap |
 | --- | --- | --- | --- | --- |
-| 0%–10% | 18 | 7.8% | 11.1% | 3.4% |
-| 10%–20% | 127 | 16.2% | 13.4% | 2.8% |
-| 20%–30% | 429 | 25.7% | 25.4% | 0.3% |
-| 30%–40% | 794 | 35.3% | 36.3% | 1.0% |
-| 40%–50% | 910 | 44.9% | 46.4% | 1.4% |
-| 50%–60% | 675 | 54.6% | 55.1% | 0.5% |
-| 60%–70% | 365 | 64.4% | 60.3% | 4.1% |
-| 70%–80% | 132 | 74.5% | 77.3% | 2.8% |
-| 80%–90% | 40 | 84.0% | 80.0% | 4.0% |
-| 90%–100% | 3 | 91.6% | 33.3% | 58.2% |
+| 0%–10% | 14 | 8.0% | 14.3% | 6.3% |
+| 10%–20% | 95 | 15.7% | 9.5% | 6.3% |
+| 20%–30% | 402 | 25.8% | 24.6% | 1.2% |
+| 30%–40% | 854 | 35.5% | 35.5% | 0.1% |
+| 40%–50% | 918 | 45.0% | 46.6% | 1.6% |
+| 50%–60% | 718 | 54.4% | 54.9% | 0.5% |
+| 60%–70% | 344 | 64.2% | 61.6% | 2.6% |
+| 70%–80% | 116 | 74.6% | 81.9% | 7.3% |
+| 80%–90% | 30 | 83.7% | 73.3% | 10.4% |
+| 90%–100% | 2 | 90.1% | 50.0% | 40.1% |
 
 *Goals-only model (no xG, no lineups); leagues are independent pools, so
 cross-competition form is invisible; cup fields mix divisions. Draws are the

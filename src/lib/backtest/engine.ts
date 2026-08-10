@@ -76,7 +76,30 @@ interface TeamState {
   pa: number;
   marginSum: number;
   lastGameDate: string;    // for offseason-gap detection
+  // Welford running variance of game margins (scoring consistency)
+  marginMean: number;
+  marginM2: number;
+  // Close-game record (one-score games; threshold set per sport)
+  oneScoreGames: number;
+  oneScoreWins: number;
 }
+
+/** Sample stddev of a team's margins from its Welford accumulators */
+function marginStdDev(team: TeamState): number {
+  if (team.gamesPlayed < 2) return 0;
+  return Math.sqrt(team.marginM2 / (team.gamesPlayed - 1));
+}
+
+/** Close-game win rate; 0.5 (league-neutral) until any close games exist */
+function oneScoreWinPct(team: TeamState): number {
+  if (team.oneScoreGames === 0) return 0.5;
+  return team.oneScoreWins / team.oneScoreGames;
+}
+
+/** "One score" margin per sport (production nfl.ts uses 8 points) */
+const ONE_SCORE_MARGIN: Record<string, number> = {
+  nfl: 8, cfb: 8, nba: 5, ncaab: 5, mlb: 1, nhl: 1,
+};
 
 function daysBetween(fromISO: string, toISO: string): number {
   return Math.round((Date.parse(toISO) - Date.parse(fromISO)) / 86_400_000);
@@ -135,11 +158,16 @@ export function runWalkForwardBacktest(
     const key = (id && String(id).trim()) || `name:${name.trim().toLowerCase()}`;
     let team = teams.get(key);
     if (!team) {
-      team = { name, elo: BASE_ELO, eloHistory: [], gamesPlayed: 0, wins: 0, pf: 0, pa: 0, marginSum: 0, lastGameDate: '' };
+      team = {
+        name, elo: BASE_ELO, eloHistory: [], gamesPlayed: 0, wins: 0,
+        pf: 0, pa: 0, marginSum: 0, lastGameDate: '',
+        marginMean: 0, marginM2: 0, oneScoreGames: 0, oneScoreWins: 0,
+      };
       teams.set(key, team);
     }
     return team;
   }
+  const oneScoreMargin = ONE_SCORE_MARGIN[sport] ?? 5;
 
   const seasonRegression = options.seasonRegression;
   /** Regress a team toward 1500 across an offseason gap (before predicting) */
@@ -213,7 +241,10 @@ export function runWalkForwardBacktest(
       rowsAtLastFit = trainX.length;
     }
 
-    // Named feature values; unnamed lookups (extras not present) read as 0
+    // Named feature values; unnamed lookups (extras not present) read as 0.
+    // marginStdDevDiff / oneScoreWinPctDiff are the sport-specific features
+    // production computes but never trains on — here they are walk-forward
+    // and available to any variant's feature list.
     const featureValues: Record<string, number> = {
       eloDiff: home.elo + advantage - away.elo,
       momentumDiff: recentForm(home) - recentForm(away),
@@ -221,6 +252,8 @@ export function runWalkForwardBacktest(
         (home.gamesPlayed > 0 ? home.marginSum / home.gamesPlayed : 0) -
         (away.gamesPlayed > 0 ? away.marginSum / away.gamesPlayed : 0),
       pythLuckDiff: pythLuck(home, sport) - pythLuck(away, sport),
+      marginStdDevDiff: marginStdDev(home) - marginStdDev(away),
+      oneScoreWinPctDiff: oneScoreWinPct(home) - oneScoreWinPct(away),
       ...game.extras,
     };
     const features = featureNames.map(name => featureValues[name] ?? 0);
@@ -310,6 +343,16 @@ export function runWalkForwardBacktest(
     away.pf += awayScore; away.pa += homeScore;
     home.marginSum += homeScore - awayScore;
     away.marginSum += awayScore - homeScore;
+    for (const [team, margin] of [[home, homeScore - awayScore], [away, awayScore - homeScore]] as [TeamState, number][]) {
+      // Welford update (gamesPlayed was already incremented above)
+      const delta = margin - team.marginMean;
+      team.marginMean += delta / team.gamesPlayed;
+      team.marginM2 += delta * (margin - team.marginMean);
+      if (Math.abs(margin) <= oneScoreMargin && margin !== 0) {
+        team.oneScoreGames++;
+        if (margin > 0) team.oneScoreWins++;
+      }
+    }
     home.lastGameDate = game.date;
     away.lastGameDate = game.date;
 

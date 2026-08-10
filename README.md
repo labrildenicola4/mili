@@ -55,13 +55,17 @@ Measured on ~14,900 real games and matches across seven sports (August 2026 — 
 | NCAAB | 1,709 | **65.2%** | 59.8% home-pick | 0.215 | Solid edge over baseline |
 | NHL | 580 | **57.9%** | 52.2% home-pick | 0.245 | Modest edge; the blend beats either source alone |
 | MLB | 2,268 | 54.2% | 53.2% home-pick | 0.249 | ≈ home-pick; see the pitcher experiments below |
-| Soccer (3-way) | 3,493 | **50.2%** | 44.2% league-frequency | RPS 0.210 vs 0.230 | Beats the frequency baseline in 13 of 14 scored leagues; draw mass calibrated (24.0% predicted vs 25.5% actual) |
+| Soccer (3-way) | 3,493 | **50.6%** | 44.2% league-frequency | RPS 0.209 vs 0.230 | xG-blended strengths (Understat, big-5) — RPS improved in all five covered leagues; draw mass calibrated (24.0% vs 25.5% actual) |
 
 High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. Model choices are measured, not guessed — including the negative results:
 
-- **MLB pitcher features (two clean negatives).** Backfilled announced probable starters (free MLB Stats API, 2,406 games, 15,859 pitcher lines), then tested walk-forward starter FIP vs league average *and* starter-vs-own-rotation deviation. Both moved Brier by ≤0.0004: team Elo already prices rotation strength. The variants ship in the report; production stays Elo-only for MLB.
+- **Soccer xG blend (adopted).** Understat per-match xG (free, 3,504 team-match rows across the big-5 leagues) blended into walk-forward attack/defense strengths at weight 0.7: aggregate RPS 0.2095 vs 0.2102 with RPS improved in *every* covered league — expected goals are signal where final scores are noise.
 - **Football offseason Elo regression (adopted).** Regressing ratings 25% toward the mean across offseason gaps improves probability quality at equal accuracy (NFL Brier 0.2215 vs 0.2236) — now the multi-season football default.
-- **Soccer recency decay and home/away splits (rejected).** Both measured worse than the production expanding-average shape at one season of data depth (RPS 0.2108 / 0.2149 vs 0.2102).
+- **MLB pitcher features (two clean negatives).** Backfilled announced probable starters (free MLB Stats API, 2,406 games, 15,859 pitcher lines), then tested walk-forward starter FIP vs league average *and* starter-vs-own-rotation deviation. Both moved Brier by ≤0.0004: team Elo already prices rotation strength. The variants ship in the report; production stays Elo-only for MLB.
+- **Football consistency features (rejected).** Margin-stddev and close-game-record differentials — the features production computed but never trained on — measured slightly *worse* when actually trained walk-forward (NFL 0.2223 vs 0.2215). Computing a feature is not a reason to ship it.
+- **Soccer recency decay and home/away splits (rejected).** Both measured worse than the expanding-average shape at one season of data depth (RPS 0.2108 / 0.2149 vs 0.2102).
+
+The predictor itself now enforces train/predict feature parity: an earlier version computed sport-specific metrics at prediction time and silently sliced them off to fit the trained model's shape — they now feed the narrative key factors only, and any feature that wants into the probability must first win in the walk-forward harness.
 
 Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`).
 

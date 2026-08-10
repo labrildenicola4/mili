@@ -29,6 +29,9 @@ export interface SoccerFixture {
   awayTeamName: string;
   homeScore: number;
   awayScore: number;
+  /** Expected goals each side generated in this match (Understat), when known */
+  homeXg?: number | null;
+  awayXg?: number | null;
 }
 
 export interface SoccerBacktestOptions {
@@ -53,6 +56,13 @@ export interface SoccerBacktestOptions {
   /** Use home-specific / away-specific attack & defense rates when a team has
    *  enough matches on that side (falls back to combined below 3) */
   homeAwaySplit: boolean;
+  /**
+   * Blend weight of xG in team strength accumulation: effective goals =
+   * xgWeight*xG + (1-xgWeight)*goals for matches with xG (goals otherwise).
+   * 0 = pure goals (production behavior). Grading is always on real goals;
+   * xG only shapes the strength estimates — it is pre-game-known history.
+   */
+  xgWeight: number;
 }
 
 export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
@@ -65,6 +75,7 @@ export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
   maxGoals: 10,
   decay: 1,
   homeAwaySplit: false,
+  xgWeight: 0,
 };
 
 /** Side-specific rates need this many matches on that side before they engage */
@@ -237,10 +248,14 @@ export function runSoccerBacktest(
     return team;
   }
 
-  // League scoring state (expanding, with cross-league prior)
+  // League scoring state (expanding, with cross-league prior).
+  // Real goals anchor the lambda scale and baselines; "effective" goals
+  // (xG-blended when available) feed the strength ratios.
   let leagueMatches = 0;
   let leagueHomeGoals = 0;
   let leagueAwayGoals = 0;
+  let leagueHomeEffGoals = 0;
+  let leagueAwayEffGoals = 0;
   // Expanding outcome frequencies for the baseline
   const outcomeCounts: Record<Outcome, number> = { home: 0, draw: 0, away: 0 };
 
@@ -258,7 +273,11 @@ export function runSoccerBacktest(
     const priorWeight = options.leaguePriorWeight;
     const avgHome = (PRIOR_HOME_GOALS * priorWeight + leagueHomeGoals) / (priorWeight + leagueMatches);
     const avgAway = (PRIOR_AWAY_GOALS * priorWeight + leagueAwayGoals) / (priorWeight + leagueMatches);
-    const avgPerTeam = (avgHome + avgAway) / 2;
+    // Effective (xG-blended) league averages normalize the strength ratios;
+    // identical to the real averages when xgWeight is 0 or no xG exists
+    const avgHomeEff = (PRIOR_HOME_GOALS * priorWeight + leagueHomeEffGoals) / (priorWeight + leagueMatches);
+    const avgAwayEff = (PRIOR_AWAY_GOALS * priorWeight + leagueAwayEffGoals) / (priorWeight + leagueMatches);
+    const avgPerTeam = (avgHomeEff + avgAwayEff) / 2;
 
     // Attack/defense multipliers vs league average, shrunk toward neutral 1.0
     function strength(state: TeamState, kind: 'attack' | 'defense'): number {
@@ -296,13 +315,14 @@ export function runSoccerBacktest(
     const clamp = (value: number) =>
       Math.min(options.lambdaMax, Math.max(options.lambdaMin, value));
     // Home scoring: home team's home attack × away team's on-the-road defense
-    // (goals conceded away are goals scored by home sides → normalize by avgHome)
+    // (goals conceded away are goals scored by home sides → normalize by the
+    // home-side effective average). Lambda scale stays on real goals.
     const homeLambda = clamp(avgHome *
-      sideStrength(home, 'attack', 'home', avgHome) *
-      sideStrength(away, 'defense', 'away', avgHome));
+      sideStrength(home, 'attack', 'home', avgHomeEff) *
+      sideStrength(away, 'defense', 'away', avgHomeEff));
     const awayLambda = clamp(avgAway *
-      sideStrength(away, 'attack', 'away', avgAway) *
-      sideStrength(home, 'defense', 'home', avgAway));
+      sideStrength(away, 'attack', 'away', avgAwayEff) *
+      sideStrength(home, 'defense', 'home', avgAwayEff));
 
     const grid = poissonMatchGrid(homeLambda, awayLambda, options.maxGoals);
     const total = grid.homeWin + grid.draw + grid.awayWin;
@@ -347,29 +367,41 @@ export function runSoccerBacktest(
 
     // ---- Update state ----
     // Decayed accumulation (identical to plain sums when decay = 1); side
-    // sums decay on that side's matches only.
+    // sums decay on that side's matches only. Team strengths accumulate
+    // effective goals (xG-blended when available); grading and lambda scale
+    // always use the real score.
     const decay = options.decay;
+    const w = options.xgWeight;
+    const effHome = fixture.homeXg != null && w > 0
+      ? w * fixture.homeXg + (1 - w) * fixture.homeScore
+      : fixture.homeScore;
+    const effAway = fixture.awayXg != null && w > 0
+      ? w * fixture.awayXg + (1 - w) * fixture.awayScore
+      : fixture.awayScore;
+
     home.matches = decay * home.matches + 1;
-    home.goalsFor = decay * home.goalsFor + fixture.homeScore;
-    home.goalsAgainst = decay * home.goalsAgainst + fixture.awayScore;
+    home.goalsFor = decay * home.goalsFor + effHome;
+    home.goalsAgainst = decay * home.goalsAgainst + effAway;
     home.homeMatches = decay * home.homeMatches + 1;
-    home.homeGoalsFor = decay * home.homeGoalsFor + fixture.homeScore;
-    home.homeGoalsAgainst = decay * home.homeGoalsAgainst + fixture.awayScore;
+    home.homeGoalsFor = decay * home.homeGoalsFor + effHome;
+    home.homeGoalsAgainst = decay * home.homeGoalsAgainst + effAway;
     home.playedTotal++;
     home.playedHome++;
 
     away.matches = decay * away.matches + 1;
-    away.goalsFor = decay * away.goalsFor + fixture.awayScore;
-    away.goalsAgainst = decay * away.goalsAgainst + fixture.homeScore;
+    away.goalsFor = decay * away.goalsFor + effAway;
+    away.goalsAgainst = decay * away.goalsAgainst + effHome;
     away.awayMatches = decay * away.awayMatches + 1;
-    away.awayGoalsFor = decay * away.awayGoalsFor + fixture.awayScore;
-    away.awayGoalsAgainst = decay * away.awayGoalsAgainst + fixture.homeScore;
+    away.awayGoalsFor = decay * away.awayGoalsFor + effAway;
+    away.awayGoalsAgainst = decay * away.awayGoalsAgainst + effHome;
     away.playedTotal++;
     away.playedAway++;
 
     leagueMatches++;
     leagueHomeGoals += fixture.homeScore;
     leagueAwayGoals += fixture.awayScore;
+    leagueHomeEffGoals += effHome;
+    leagueAwayEffGoals += effAway;
     outcomeCounts[outcome]++;
     counts.replayed++;
   }
