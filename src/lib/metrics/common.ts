@@ -8,6 +8,8 @@ type SupabaseClient = any;
 type GameRecord = any;
 
 import { mean, stdDev, welchTTest, percentileRank } from '../math';
+import { fetchAllRows } from '../supabase-utils';
+import { getSeasonWindow } from '../season';
 
 const SPORT_TYPE_MAP: Record<string, string> = {
   nba: 'basketball_nba',
@@ -81,11 +83,13 @@ export async function getPythagoreanAnalysis(
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return { error: `Unknown sport: ${sport}` };
 
+  const season = getSeasonWindow(sport);
   const { data: games, error } = await supabase
     .from('espn_games_cache')
     .select('home_team_name, home_score, away_score')
     .eq('sport_type', sportType)
     .eq('status', 'final')
+    .gte('game_date', season.start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`);
 
   if (error) return { error: error.message };
@@ -159,12 +163,18 @@ export async function getStrengthOfSchedule(
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return { error: `Unknown sport: ${sport}` };
 
-  // Get ALL final games for the sport
-  const { data: allGames, error } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, away_team_name, home_score, away_score')
-    .eq('sport_type', sportType)
-    .eq('status', 'final');
+  // Get ALL final games for the sport this season
+  const season = getSeasonWindow(sport);
+  const { data: allGames, error } = await fetchAllRows(
+    supabase,
+    'espn_games_cache',
+    'home_team_name, away_team_name, home_score, away_score',
+    (query) => query
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .gte('game_date', season.start)
+      .order('game_date', { ascending: true }),
+  );
 
   if (error) return { error: error.message };
   if (!allGames?.length) return { error: 'No games found.' };
@@ -319,11 +329,13 @@ export async function getScheduleFactors(
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return { error: `Unknown sport: ${sport}` };
 
-  // Get all games (completed + scheduled)
+  // Get all games (completed + scheduled) this season
+  const season = getSeasonWindow(sport);
   const { data: allGames, error } = await supabase
     .from('espn_games_cache')
     .select('*')
     .eq('sport_type', sportType)
+    .gte('game_date', season.start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 

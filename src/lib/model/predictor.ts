@@ -6,6 +6,8 @@
 type SupabaseClient = any;
 
 import { getEloRatings } from '../analytics';
+import { getSeasonWindow } from '../season';
+import { getSourceWeights } from './weights';
 import {
   getStrengthOfSchedule, getScheduleFactors, pythagoreanExpectation,
   getNBAAdvancedStats, getNFLAdvancedStats, getMLBAdvancedStats,
@@ -309,6 +311,7 @@ async function extractFeatures(
   sport: string,
   homeTeam: string,
   awayTeam: string,
+  neutralSite: boolean,
   eloData: { topTeams: { name: string; elo: number; recentForm: number }[] },
 ): Promise<{ features: FeatureVector; homeElo: number; awayElo: number } | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -319,12 +322,30 @@ async function extractFeatures(
 
   if (!homeEloTeam || !awayEloTeam) return null;
 
-  const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
+  const homeAdv = neutralSite ? 0 : (ELO_HOME_ADVANTAGE[sport] || 50);
   const resolvedHomeTeam = homeEloTeam.name;
   const resolvedAwayTeam = awayEloTeam.name;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const homeTeamId = (homeEloTeam as any).teamId ? String((homeEloTeam as any).teamId) : null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const awayTeamId = (awayEloTeam as any).teamId ? String((awayEloTeam as any).teamId) : null;
+
+  // Team history by exact ESPN id when available — ilike name matching pulls
+  // in other teams' games ("Sox", "Los Angeles") and misclassifies home/away
+  function teamGamesQuery(teamId: string | null, teamName: string) {
+    const query = supabase
+      .from('espn_games_cache')
+      .select('home_team_id, away_team_id, home_team_name, home_score, away_score, game_date')
+      .eq('sport_type', SPORT_TYPE_MAP[sport])
+      .eq('status', 'final')
+      .gte('game_date', getSeasonWindow(sport).start);
+    const filtered = teamId
+      ? query.or(`home_team_id.eq.${teamId},away_team_id.eq.${teamId}`)
+      : query.or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`);
+    return filtered.order('game_date', { ascending: true });
+  }
 
   // Parallel data fetch: game history + SOS + schedule + sport-specific
-  const sportType = SPORT_TYPE_MAP[sport];
   const [
     { data: homeGames },
     { data: awayGames },
@@ -334,20 +355,8 @@ async function extractFeatures(
     awaySchedule,
     sportFeatures,
   ] = await Promise.all([
-    supabase
-      .from('espn_games_cache')
-      .select('home_team_name, home_score, away_score, game_date')
-      .eq('sport_type', sportType)
-      .eq('status', 'final')
-      .or(`home_team_name.ilike.%${resolvedHomeTeam}%,away_team_name.ilike.%${resolvedHomeTeam}%`)
-      .order('game_date', { ascending: true }),
-    supabase
-      .from('espn_games_cache')
-      .select('home_team_name, home_score, away_score, game_date')
-      .eq('sport_type', sportType)
-      .eq('status', 'final')
-      .or(`home_team_name.ilike.%${resolvedAwayTeam}%,away_team_name.ilike.%${resolvedAwayTeam}%`)
-      .order('game_date', { ascending: true }),
+    teamGamesQuery(homeTeamId, resolvedHomeTeam),
+    teamGamesQuery(awayTeamId, resolvedAwayTeam),
     getStrengthOfSchedule(supabase, sport, resolvedHomeTeam).catch(() => null),
     getStrengthOfSchedule(supabase, sport, resolvedAwayTeam).catch(() => null),
     getScheduleFactors(supabase, sport, resolvedHomeTeam).catch(() => null),
@@ -356,12 +365,14 @@ async function extractFeatures(
   ]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function getMarginAndPyth(games: any[], teamName: string): { avgMargin: number; luck: number } {
+  function getMarginAndPyth(games: any[], teamName: string, teamId: string | null): { avgMargin: number; luck: number } {
     if (!games?.length) return { avgMargin: 0, luck: 0 };
     let pf = 0, pa = 0, wins = 0;
     const margins: number[] = [];
     for (const g of games) {
-      const isHome = teamNamesMatch(teamName, g.home_team_name || '');
+      const isHome = teamId
+        ? String(g.home_team_id) === teamId
+        : teamNamesMatch(teamName, g.home_team_name || '');
       const ts = isHome ? (g.home_score ?? 0) : (g.away_score ?? 0);
       const os = isHome ? (g.away_score ?? 0) : (g.home_score ?? 0);
       margins.push(ts - os);
@@ -375,8 +386,8 @@ async function extractFeatures(
     };
   }
 
-  const homeMetrics = getMarginAndPyth(homeGames, homeTeam);
-  const awayMetrics = getMarginAndPyth(awayGames, awayTeam);
+  const homeMetrics = getMarginAndPyth(homeGames, homeTeam, homeTeamId);
+  const awayMetrics = getMarginAndPyth(awayGames, awayTeam, awayTeamId);
 
   // SOS differential (0 if either unavailable)
   let sosDiff = 0;
@@ -463,17 +474,23 @@ async function getOrTrainModel(
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return null;
 
+  // Exact team identity: keyed by ESPN id (fallback: exact lowercase name).
+  // The old first-word substring matching collided ("Los Angeles Lakers" vs
+  // "Los Angeles Clippers"), silently training on wrong Elo values.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const allTeams = (eloData.topTeams || []) as any[];
-  const eloMap = new Map(allTeams.map((t: { name: string; elo: number; recentForm: number }) =>
-    [t.name.toLowerCase(), t]));
+  const eloByTeamId = new Map(
+    allTeams.filter(t => t.teamId).map(t => [String(t.teamId), t]));
+  const eloByName = new Map(
+    allTeams.map((t: { name: string }) => [t.name.toLowerCase(), t]));
 
-  // Get recent completed games for training
+  // Get recent completed games for training (this season only)
   const { data: games } = await supabase
     .from('espn_games_cache')
-    .select('home_team_name, away_team_name, home_score, away_score')
+    .select('home_team_id, away_team_id, home_team_name, away_team_name, home_score, away_score')
     .eq('sport_type', sportType)
     .eq('status', 'final')
+    .gte('game_date', getSeasonWindow(sport).start)
     .order('game_date', { ascending: false })
     .limit(500); // Last 500 games
 
@@ -519,18 +536,11 @@ async function getOrTrainModel(
     const homeName = (g.home_team_name || '').toLowerCase();
     const awayName = (g.away_team_name || '').toLowerCase();
 
-    // Find Elo by substring match
-    let homeElo: { elo: number; recentForm: number } | undefined;
-    let awayElo: { elo: number; recentForm: number } | undefined;
-
-    for (const [key, val] of eloMap) {
-      if (homeName.includes(key.split(' ')[0]) || key.includes(homeName.split(' ')[0])) {
-        if (!homeElo) homeElo = val;
-      }
-      if (awayName.includes(key.split(' ')[0]) || key.includes(awayName.split(' ')[0])) {
-        if (!awayElo) awayElo = val;
-      }
-    }
+    // Exact lookup: ESPN id first, exact name fallback — never substrings
+    const homeElo: { elo: number; recentForm: number } | undefined =
+      eloByTeamId.get(String(g.home_team_id)) ?? eloByName.get(homeName);
+    const awayElo: { elo: number; recentForm: number } | undefined =
+      eloByTeamId.get(String(g.away_team_id)) ?? eloByName.get(awayName);
 
     if (!homeElo || !awayElo) continue;
 
@@ -595,19 +605,25 @@ export async function predictGame(
   awayTeam: string,
   marketHomeProb?: number,
   injuryAdjustments?: { home: number; away: number }, // Elo adjustments from player impact
+  options?: { neutralSite?: boolean },
 ): Promise<ModelPrediction | { error: string }> {
+  // Per-sport source weights, measured by the walk-forward backtest
+  const weights = getSourceWeights(sport);
+  const neutral = options?.neutralSite === true;
+
   // Get Elo data
   const eloData = await getEloRatings(supabase, sport);
   if (eloData.error) return { error: `Elo unavailable: ${eloData.error}` };
 
   // Extract features (now includes SOS, rest, sport-specific)
-  const featureResult = await extractFeatures(supabase, sport, homeTeam, awayTeam, eloData);
+  const featureResult = await extractFeatures(supabase, sport, homeTeam, awayTeam, neutral, eloData);
   if (!featureResult) {
     return { error: `Could not find teams "${homeTeam}" and/or "${awayTeam}" in Elo rankings.` };
   }
 
   const { features, homeElo: rawHomeElo, awayElo: rawAwayElo } = featureResult;
-  const homeAdv = ELO_HOME_ADVANTAGE[sport] || 50;
+  // Neutral sites get no home-court Elo bonus (matches the Elo updater)
+  const homeAdv = neutral ? 0 : (ELO_HOME_ADVANTAGE[sport] || 50);
 
   // Apply injury adjustments if provided
   const homeElo = rawHomeElo + (injuryAdjustments?.home ?? 0);
@@ -615,12 +631,14 @@ export async function predictGame(
 
   // Source 1: Elo probability (with injury adjustments)
   const eloProbHome = 1 / (1 + Math.pow(10, (awayElo - (homeElo + homeAdv)) / 400));
-  const eloSource = { homeWinProb: Math.round(eloProbHome * 1000) / 10, weight: 0.4 };
+  const eloSource = { homeWinProb: Math.round(eloProbHome * 1000) / 10, weight: weights.elo };
 
-  // Source 2: Logistic regression (enriched features)
+  // Source 2: Logistic regression (enriched features).
+  // Skipped where the backtest measured it as harmful (weight 0 — e.g. MLB,
+  // where game-level features carry no pitcher information).
   let regressionSource: { homeWinProb: number; weight: number } | null = null;
   let regressionPrediction = null;
-  const trained = await getOrTrainModel(supabase, sport, eloData);
+  const trained = weights.regression > 0 ? await getOrTrainModel(supabase, sport, eloData) : null;
 
   if (trained) {
     try {
@@ -652,7 +670,7 @@ export async function predictGame(
       ) {
         regressionSource = {
           homeWinProb: Math.round(regressionPrediction.probability * 1000) / 10,
-          weight: 0.35,
+          weight: weights.regression,
         };
       } else {
         regressionPrediction = null;
@@ -667,7 +685,7 @@ export async function predictGame(
   if (marketHomeProb != null && marketHomeProb > 0 && marketHomeProb < 1) {
     marketSource = {
       homeWinProb: Math.round(marketHomeProb * 1000) / 10,
-      weight: 0.35,
+      weight: weights.market,
     };
   }
 
@@ -789,6 +807,7 @@ export async function predictGame(
   if (injuryAdjustments && (injuryAdjustments.home !== 0 || injuryAdjustments.away !== 0)) {
     methodParts.push('Injury-Adjusted');
   }
+  if (neutral) methodParts.push('Neutral Site');
   const method = `Ensemble (${methodParts.join(' + ')})`;
 
   return {

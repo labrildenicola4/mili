@@ -9,6 +9,7 @@ type GameRecord = any;
 
 import { mean, stdDev, percentileRank } from '../math';
 import { pythagoreanExpectation } from './common';
+import { fetchAllRows } from '../supabase-utils';
 
 // ============================================================
 // Types
@@ -275,14 +276,18 @@ export async function getNBALeagueAdvancedStats(
 ): Promise<{ teams: NBAAdvancedStats[]; leagueAverages: { ortg: number; drtg: number; pace: number } } | { error: string }> {
   const { start, end } = getNBASeasonDateRange(getCurrentNBASeason());
 
-  // Get all completed NBA games
-  const { data: allGames, error } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, away_team_name, home_score, away_score')
-    .eq('sport_type', 'basketball_nba')
-    .eq('status', 'final')
-    .gte('game_date', start)
-    .lte('game_date', end);
+  // Get all completed NBA games (paginated — a full season exceeds the row cap)
+  const { data: allGames, error } = await fetchAllRows(
+    supabase,
+    'espn_games_cache',
+    'home_team_name, away_team_name, home_score, away_score',
+    (query) => query
+      .eq('sport_type', 'basketball_nba')
+      .eq('status', 'final')
+      .gte('game_date', start)
+      .lte('game_date', end)
+      .order('game_date', { ascending: true }),
+  );
 
   if (error) return { error: error.message };
   if (!allGames?.length) return { error: 'No NBA games found.' };

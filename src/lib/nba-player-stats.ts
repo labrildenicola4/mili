@@ -9,6 +9,7 @@ type JsonLike = any;
 
 import type { ChatVisualization } from '../types';
 import { ResponseCache } from './cache';
+import { fetchAllRows } from './supabase-utils';
 import { buildPlayerSearchTerms, scorePlayerNameMatch } from './comparison-targets';
 
 export interface NBASeasonAverages {
@@ -1053,14 +1054,18 @@ async function aggregatePlayerSeasonFromGames(
   warning?: string;
 }> {
   const { start, end } = seasonRange(season);
-  const { data, error } = await supabase
-    .from('espn_games_cache')
-    .select('espn_game_id, game_date, box_score, game_detail, extra_data')
-    .eq('sport_type', 'basketball_nba')
-    .eq('status', 'final')
-    .gte('game_date', start)
-    .lte('game_date', end)
-    .order('game_date', { ascending: true });
+  // Paginated: a fully cached NBA season (~1310 games) exceeds the row cap,
+  // which would silently drop the stretch run and playoffs from averages
+  const { data, error } = await fetchAllRows(
+    supabase, 'espn_games_cache',
+    'espn_game_id, game_date, box_score, game_detail, extra_data',
+    q => q
+      .eq('sport_type', 'basketball_nba')
+      .eq('status', 'final')
+      .gte('game_date', start)
+      .lte('game_date', end)
+      .order('game_date', { ascending: true }),
+  );
 
   if (error || !Array.isArray(data) || data.length === 0) {
     return {

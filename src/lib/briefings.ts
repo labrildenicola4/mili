@@ -8,6 +8,7 @@ type SupabaseClient = any;
 type GameRecord = any;
 
 import { getEloRatings, detectTrends } from './analytics';
+import { getSeasonWindow } from './season';
 
 const SPORT_TYPE_MAP: Record<string, string> = {
   nba: 'basketball_nba',
@@ -86,6 +87,7 @@ async function generateGameBriefing(
       .select('home_team_name, home_score, away_score')
       .eq('sport_type', sportType)
       .eq('status', 'final')
+      .gte('game_date', getSeasonWindow(sportType).start) // "season series" means this season
       .or(
         `and(home_team_name.ilike.%${homeTeam}%,away_team_name.ilike.%${awayTeam}%),` +
         `and(home_team_name.ilike.%${awayTeam}%,away_team_name.ilike.%${homeTeam}%)`

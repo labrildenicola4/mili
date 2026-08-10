@@ -6,6 +6,8 @@ type SupabaseClient = any;
 
 import type { ChatVisualization } from '../types';
 import { getEloRatings, detectTrends } from './analytics';
+import { fetchAllRows } from './supabase-utils';
+import { getSeasonWindow } from './season';
 
 const SPORT_TYPE_MAP: Record<string, string> = {
   nba: 'basketball_nba',
@@ -120,11 +122,17 @@ async function buildLeagueTeamMetrics(
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return null;
 
-  const { data: games, error } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, away_team_name, home_team_abbrev, away_team_abbrev, home_team_logo, away_team_logo, home_score, away_score')
-    .eq('sport_type', sportType)
-    .eq('status', 'final');
+  const seasonWindow = getSeasonWindow(sport);
+  const { data: games, error } = await fetchAllRows(
+    supabase,
+    'espn_games_cache',
+    'home_team_name, away_team_name, home_team_abbrev, away_team_abbrev, home_team_logo, away_team_logo, home_score, away_score',
+    query => query
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .gte('game_date', seasonWindow.start)
+      .order('game_date', { ascending: true }),
+  );
 
   if (error || !games?.length) return null;
 
@@ -395,6 +403,7 @@ export async function compareTeams(supabase: SupabaseClient, sport: string, team
         `and(home_team_name.ilike.%${team1Name}%,away_team_name.ilike.%${team2Name}%),` +
         `and(home_team_name.ilike.%${team2Name}%,away_team_name.ilike.%${team1Name}%)`
       )
+      .gte('game_date', getSeasonWindow(sport).start)
       .order('game_date', { ascending: false })
       .limit(20);
 

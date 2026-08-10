@@ -9,6 +9,7 @@ type GameRecord = any;
 
 import { mean, stdDev, normalCDF, normalPDF } from '../math';
 import { pythagoreanExpectation } from './common';
+import { getSeasonWindow } from '../season';
 
 export interface NFLAdvancedStats {
   team: string;
@@ -60,11 +61,13 @@ export async function getNFLAdvancedStats(
   supabase: SupabaseClient,
   teamName: string,
 ): Promise<NFLAdvancedStats | { error: string }> {
+  const season = getSeasonWindow('nfl');
   const { data: games, error } = await supabase
     .from('espn_games_cache')
     .select('*')
     .eq('sport_type', 'football_nfl')
     .eq('status', 'final')
+    .gte('game_date', season.start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 

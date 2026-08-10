@@ -11,6 +11,7 @@
 //   registerToolHandlers(createSupabaseHandlers(supabase));
 
 import { getSituationalSplits, getEloRatings, predictMatchup, detectTrends } from './analytics';
+import { getSeasonWindow } from './season';
 import { checkGlobalBudget } from './security';
 import { oddsCache, toolResultCache, buildOddsCacheKey, getTTLForTool } from './cache';
 import { generateDayBriefings, generateSingleBriefing } from './briefings';
@@ -439,6 +440,7 @@ async function computeBroadcastStats(
     .select('*')
     .eq('sport_type', sportType)
     .eq('status', 'final')
+    .gte('game_date', getSeasonWindow(sportType).start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 
@@ -821,13 +823,16 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
     get_nfl_standings: () => getStandings('NFL'),
     get_nfl_leaders: () => getStandings('NFL'),
     get_nfl_team_stats: async (args: { team_id: string }) => {
+      // Season-bounded and capped: unbounded select('*') here was a token leak
       const { data } = await supabase
         .from('espn_games_cache')
         .select('*')
         .eq('sport_type', 'football_nfl')
         .or(`home_team_id.eq.${args.team_id},away_team_id.eq.${args.team_id}`)
         .eq('status', 'final')
-        .order('game_date', { ascending: false });
+        .gte('game_date', getSeasonWindow('nfl').start)
+        .order('game_date', { ascending: false })
+        .limit(30);
       return data;
     },
 
@@ -1516,11 +1521,19 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         else team2Wins++;
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const gameDates = (data as any[]).map(g => g.game_date).filter(Boolean).sort();
       return {
         team1: args.team_1,
         team2: args.team_2,
         matchups: data.length,
         record: `${args.team_1} leads ${team1Wins}-${team2Wins}`,
+        // H2H spans multiple seasons by design — label the span so the model
+        // never presents a multi-year tally as this season's series
+        dateRange: gameDates.length
+          ? { from: gameDates[0], to: gameDates[gameDates.length - 1] }
+          : null,
+        note: 'Head-to-head record covers the listed date range, which may span multiple seasons.',
         recentGames: data.slice(0, 10),
       };
     },

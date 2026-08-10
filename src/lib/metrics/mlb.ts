@@ -9,6 +9,7 @@ type GameRecord = any;
 
 import { poissonMatchGrid, poissonOverUnder, mean, stdDev } from '../math';
 import { pythagoreanExpectation } from './common';
+import { getSeasonWindow } from '../season';
 
 export interface MLBAdvancedStats {
   team: string;
@@ -97,11 +98,13 @@ export async function getMLBAdvancedStats(
   supabase: SupabaseClient,
   teamName: string,
 ): Promise<MLBAdvancedStats | { error: string }> {
+  const season = getSeasonWindow('mlb');
   const { data: games, error } = await supabase
     .from('espn_games_cache')
     .select('*')
     .eq('sport_type', 'baseball')
     .eq('status', 'final')
+    .gte('game_date', season.start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 

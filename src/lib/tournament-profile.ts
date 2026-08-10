@@ -17,6 +17,8 @@ type SupabaseClient = any;
 interface GameRecord { [key: string]: any }
 
 import { getEloRatings } from './analytics';
+import { fetchAllRows } from './supabase-utils';
+import { getSeasonWindow } from './season';
 
 // ============================================================
 // Historical baselines — Sweet 16+ teams (2013-2025 averages)
@@ -572,12 +574,16 @@ export async function buildTournamentProfiles(supabase: SupabaseClient): Promise
   for (const t of allEloTeams) eloMap.set(t.name, t.elo);
 
   // Get all completed college basketball games this season
-  const { data: allGames, error } = await supabase
-    .from('espn_games_cache')
-    .select('*')
-    .eq('sport_type', 'basketball')
-    .eq('status', 'final')
-    .order('game_date', { ascending: true });
+  const { data: allGames, error } = await fetchAllRows(
+    supabase,
+    'espn_games_cache',
+    '*',
+    query => query
+      .eq('sport_type', 'basketball')
+      .eq('status', 'final')
+      .gte('game_date', getSeasonWindow('ncaab').start) // resumes are this-season only
+      .order('game_date', { ascending: true }),
+  );
 
   if (error || !allGames?.length) return { error: 'No college basketball game data found.' };
 

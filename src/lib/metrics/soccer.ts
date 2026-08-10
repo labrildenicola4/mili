@@ -6,6 +6,7 @@
 type SupabaseClient = any;
 
 import { poissonMatchGrid, poissonOverUnder, poissonPMF, mean } from '../math';
+import { fetchAllRows } from '../supabase-utils';
 
 // ============================================================
 // Types
@@ -57,11 +58,17 @@ export async function getLeagueGoalStats(
   supabase: SupabaseClient,
   leagueCode: string,
 ): Promise<LeagueGoalStats | { error: string }> {
-  const { data: fixtures, error } = await supabase
-    .from('fixtures_cache')
-    .select('home_score, away_score, status')
-    .eq('league_code', leagueCode)
-    .eq('status', 'FT'); // Full time only
+  // Paginated: the largest league already holds 869 FT fixtures — one more
+  // season of caching crosses PostgREST's 1000-row cap
+  const { data: fixtures, error } = await fetchAllRows<{
+    home_score: number | null; away_score: number | null; status: string;
+  }>(
+    supabase, 'fixtures_cache', 'home_score, away_score, status',
+    q => q
+      .eq('league_code', leagueCode)
+      .eq('status', 'FT') // Full time only
+      .order('match_date', { ascending: true }),
+  );
 
   if (error) return { error: error.message };
   if (!fixtures?.length) return { error: `No completed fixtures for league ${leagueCode}.` };

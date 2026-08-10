@@ -8,6 +8,9 @@ type SupabaseClient = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface GameRecord { [key: string]: any }
 
+import { fetchAllRows } from './supabase-utils';
+import { getSeasonWindow } from './season';
+
 const SPORT_TYPE_MAP: Record<string, string> = {
   nba: 'basketball_nba',
   nfl: 'football_nfl',
@@ -78,6 +81,7 @@ export async function getSituationalSplits(supabase: SupabaseClient, sport: stri
     .select('*')
     .eq('sport_type', sportType)
     .eq('status', 'final')
+    .gte('game_date', getSeasonWindow(sport).start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 
@@ -183,6 +187,7 @@ const ELO_HOME_ADVANTAGE: Record<string, number> = {
 interface EloTeam {
   name: string;
   abbrev: string;
+  teamId: string | null; // ESPN team id — exact identity for downstream consumers
   elo: number;
   peakElo: number;
   record: string;
@@ -200,14 +205,20 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
   const K = ELO_K_FACTORS[sportType] || 20;
   const homeAdv = ELO_HOME_ADVANTAGE[sportType] || 50;
 
-  // Get all finished games for the current season, ordered chronologically
-  const { data: games, error } = await supabase
-    .from('espn_games_cache')
-    .select('home_team_name, home_team_abbrev, home_team_id, away_team_name, away_team_abbrev, away_team_id, home_score, away_score, game_date, neutral_site')
-    .eq('sport_type', sportType)
-    .eq('status', 'final')
-    .order('game_date', { ascending: true })
-    .order('kickoff', { ascending: true });
+  // All finished games for the current season, ordered chronologically.
+  // Paginated: NCAAB/MLB exceed PostgREST's 1000-row cap, which previously
+  // froze these ratings at early-season state.
+  const { data: games, error } = await fetchAllRows<GameRecord>(
+    supabase, 'espn_games_cache',
+    'home_team_name, home_team_abbrev, home_team_id, away_team_name, away_team_abbrev, away_team_id, home_score, away_score, game_date, neutral_site',
+    q => q
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .gte('game_date', getSeasonWindow(sport).start)
+      .order('game_date', { ascending: true })
+      .order('kickoff', { ascending: true })
+      .order('espn_game_id', { ascending: true }),
+  );
 
   if (error) return { error: error.message };
   if (!games?.length) return { error: 'No completed games found.' };
@@ -215,12 +226,15 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
   const teams = new Map<string, EloTeam>();
   const BASE_ELO = 1500;
 
-  function getTeam(name: string, abbrev: string): EloTeam {
-    let team = teams.get(name);
+  // Keyed by ESPN team id when present so same-nickname teams can never merge
+  function getTeam(name: string, abbrev: string, teamId?: string | null): EloTeam {
+    const key = (teamId && String(teamId)) || `name:${name}`;
+    let team = teams.get(key);
     if (!team) {
       team = {
         name,
         abbrev: abbrev || name.substring(0, 3).toUpperCase(),
+        teamId: teamId ? String(teamId) : null,
         elo: BASE_ELO,
         peakElo: BASE_ELO,
         record: '0-0',
@@ -229,17 +243,18 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
         lastUpdated: '',
         recentForm: 0,
       };
-      teams.set(name, team);
+      teams.set(key, team);
     }
     return team;
   }
 
-  // Recent form tracking: store elo at 5 games ago
-  const eloHistory = new Map<string, number[]>();
+  // Recent form tracking: store elo at 5 games ago (keyed by team object —
+  // names are not unique across e.g. college programs)
+  const eloHistory = new Map<EloTeam, number[]>();
 
   for (const game of games as GameRecord[]) {
-    const home = getTeam(game.home_team_name, game.home_team_abbrev);
-    const away = getTeam(game.away_team_name, game.away_team_abbrev);
+    const home = getTeam(game.home_team_name, game.home_team_abbrev, game.home_team_id);
+    const away = getTeam(game.away_team_name, game.away_team_abbrev, game.away_team_id);
     const homeScore = game.home_score ?? 0;
     const awayScore = game.away_score ?? 0;
 
@@ -278,18 +293,18 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
     away.lastUpdated = game.game_date;
 
     // Track history for recent form
-    const homeHist = eloHistory.get(home.name) || [];
+    const homeHist = eloHistory.get(home) || [];
     homeHist.push(home.elo);
-    eloHistory.set(home.name, homeHist);
+    eloHistory.set(home, homeHist);
 
-    const awayHist = eloHistory.get(away.name) || [];
+    const awayHist = eloHistory.get(away) || [];
     awayHist.push(away.elo);
-    eloHistory.set(away.name, awayHist);
+    eloHistory.set(away, awayHist);
   }
 
   // Calculate recent form (Elo change over last 5 games)
-  for (const [name, team] of teams) {
-    const hist = eloHistory.get(name) || [];
+  for (const team of teams.values()) {
+    const hist = eloHistory.get(team) || [];
     if (hist.length >= 5) {
       team.recentForm = team.elo - hist[hist.length - 5];
     }
@@ -406,6 +421,7 @@ export async function detectTrends(supabase: SupabaseClient, sport: string, team
     .select('*')
     .eq('sport_type', sportType)
     .eq('status', 'final')
+    .gte('game_date', getSeasonWindow(sport).start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 

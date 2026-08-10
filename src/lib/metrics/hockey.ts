@@ -9,6 +9,7 @@ type GameRecord = any;
 
 import { poissonMatchGrid, poissonOverUnder, mean, stdDev } from '../math';
 import { pythagoreanExpectation } from './common';
+import { getSeasonWindow } from '../season';
 
 export interface NHLAdvancedStats {
   team: string;
@@ -51,11 +52,13 @@ export async function getNHLAdvancedStats(
   supabase: SupabaseClient,
   teamName: string,
 ): Promise<NHLAdvancedStats | { error: string }> {
+  const season = getSeasonWindow('nhl');
   const { data: games, error } = await supabase
     .from('espn_games_cache')
     .select('*')
     .eq('sport_type', 'hockey_nhl')
     .eq('status', 'final')
+    .gte('game_date', season.start)
     .or(`home_team_name.ilike.%${teamName}%,away_team_name.ilike.%${teamName}%`)
     .order('game_date', { ascending: true });
 
