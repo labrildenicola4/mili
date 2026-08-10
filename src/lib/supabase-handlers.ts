@@ -2003,6 +2003,17 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       return result;
     },
 
+    get_strength_of_schedule: async (args: { sport: string; team: string }) => {
+      const cacheKey = `sos:${args.sport}:${args.team}`;
+      const cached = toolResultCache.get(cacheKey);
+      if (cached) return cached;
+
+      const { getStrengthOfSchedule } = await import('./metrics/common');
+      const result = await getStrengthOfSchedule(supabase, args.sport, args.team);
+      if (!('error' in result)) toolResultCache.set(cacheKey, result, 30 * 60_000);
+      return result;
+    },
+
     // ============================================================
     // Moneyball Engine — Player Impact, Line Movement, Performance
     // ============================================================

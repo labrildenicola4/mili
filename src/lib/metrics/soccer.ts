@@ -29,6 +29,8 @@ export interface PoissonMatchResult {
     push: number;
   }[];
   bttsYes: number;            // Both teams to score probability
+  /** True when team strengths were xG-blended (Understat coverage found) */
+  xgBlended?: boolean;
   bttsNo: number;
   cleanSheetHome: number;     // P(away scores 0)
   cleanSheetAway: number;     // P(home scores 0)
@@ -166,6 +168,98 @@ async function getTeamGoalRates(
 }
 
 // ============================================================
+// Understat xG rates (mili_soccer_xg, big-5 leagues)
+// ============================================================
+
+/**
+ * Walk-forward grid-tuned blend weight (qa/backtest, Aug 2026): blending
+ * team strengths 50/50 between goals and xG improved RPS in every covered
+ * league (aggregate 0.2096 vs 0.2102). Uncovered leagues/teams fall back to
+ * goals-only — identical to the pre-xG behavior.
+ */
+const XG_BLEND_WEIGHT = 0.5;
+const XG_MIN_SIDE_MATCHES = 3;
+const XG_MIN_LEAGUE_ROWS = 100;
+
+/** fixtures_cache name -> Understat name, where prefix matching can't bridge */
+const XG_NAME_ALIASES: Record<string, string> = {
+  'bayern munchen': 'bayern munich',
+  '1 fc koln': 'fc cologne',
+  'as roma': 'roma',
+  'red star fc 93': 'red star',
+  'sc paderborn 07': 'paderborn',
+};
+
+function normalizeXgName(value: string): string {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface TeamXgRates {
+  homeMatches: number;
+  awayMatches: number;
+  homeXgFor: number;      // per-match averages
+  homeXgAgainst: number;
+  awayXgFor: number;
+  awayXgAgainst: number;
+}
+
+async function getTeamXgRates(
+  supabase: SupabaseClient,
+  teamName: string,
+  leagueCode: string,
+): Promise<TeamXgRates | null> {
+  const { data: rows } = await supabase
+    .from('mili_soccer_xg')
+    .select('season, team_name, h_a, xg, xga')
+    .eq('league_code', leagueCode);
+  if (!rows?.length) return null;
+
+  // Use the most recent season that has real coverage (a new season's rows
+  // accumulate via scripts/backfill-understat-xg.mjs; fall back until then)
+  const seasonCounts = new Map<number, number>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const row of rows as any[]) {
+    seasonCounts.set(row.season, (seasonCounts.get(row.season) || 0) + 1);
+  }
+  const season = Array.from(seasonCounts.entries())
+    .filter(([, count]) => count >= XG_MIN_LEAGUE_ROWS)
+    .sort((a, b) => b[0] - a[0])[0]?.[0];
+  if (season == null) return null;
+
+  // Resolve the queried name against Understat names: exact normalized
+  // match first, then a unique containment match
+  let target = normalizeXgName(teamName);
+  target = XG_NAME_ALIASES[target] || target;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const seasonRows = (rows as any[]).filter(r => r.season === season);
+  const names = Array.from(new Set(seasonRows.map(r => normalizeXgName(r.team_name))));
+  let resolved = names.find(n => n === target);
+  if (!resolved) {
+    const hits = names.filter(n => n.includes(target) || target.includes(n));
+    if (hits.length === 1) resolved = hits[0];
+  }
+  if (!resolved) return null;
+
+  const teamRows = seasonRows.filter(r => normalizeXgName(r.team_name) === resolved);
+  const homeRows = teamRows.filter(r => r.h_a === 'h');
+  const awayRows = teamRows.filter(r => r.h_a === 'a');
+  return {
+    homeMatches: homeRows.length,
+    awayMatches: awayRows.length,
+    homeXgFor: homeRows.length ? mean(homeRows.map(r => Number(r.xg) || 0)) : 0,
+    homeXgAgainst: homeRows.length ? mean(homeRows.map(r => Number(r.xga) || 0)) : 0,
+    awayXgFor: awayRows.length ? mean(awayRows.map(r => Number(r.xg) || 0)) : 0,
+    awayXgAgainst: awayRows.length ? mean(awayRows.map(r => Number(r.xga) || 0)) : 0,
+  };
+}
+
+// ============================================================
 // Poisson Match Simulation
 // ============================================================
 
@@ -197,6 +291,30 @@ export async function simulateSoccerMatch(
 
   if (!homeRates) return { error: `No data for home team "${homeTeam}" in league ${leagueCode}.` };
   if (!awayRates) return { error: `No data for away team "${awayTeam}" in league ${leagueCode}.` };
+
+  // Blend goal rates with Understat xG where covered (see XG_BLEND_WEIGHT —
+  // measured in the walk-forward backtest before shipping here)
+  let xgBlended = false;
+  try {
+    const [homeXg, awayXg] = await Promise.all([
+      getTeamXgRates(supabase, homeTeam, leagueCode),
+      getTeamXgRates(supabase, awayTeam, leagueCode),
+    ]);
+    const blend = (goals: number, xg: number) =>
+      XG_BLEND_WEIGHT * xg + (1 - XG_BLEND_WEIGHT) * goals;
+    if (homeXg && homeXg.homeMatches >= XG_MIN_SIDE_MATCHES) {
+      homeRates.homeGoalsScored = blend(homeRates.homeGoalsScored, homeXg.homeXgFor);
+      homeRates.homeGoalsConceded = blend(homeRates.homeGoalsConceded, homeXg.homeXgAgainst);
+      xgBlended = true;
+    }
+    if (awayXg && awayXg.awayMatches >= XG_MIN_SIDE_MATCHES) {
+      awayRates.awayGoalsScored = blend(awayRates.awayGoalsScored, awayXg.awayXgFor);
+      awayRates.awayGoalsConceded = blend(awayRates.awayGoalsConceded, awayXg.awayXgAgainst);
+      xgBlended = true;
+    }
+  } catch {
+    // xG is an optional enhancement — goals-only is the fallback
+  }
 
   const leagueAvgHome = leagueStats.avgHomeGoals;
   const leagueAvgAway = leagueStats.avgAwayGoals;
@@ -264,5 +382,6 @@ export async function simulateSoccerMatch(
     bttsNo: Math.round(bttsNo * 1000) / 10,
     cleanSheetHome: Math.round(cleanSheetHome * 1000) / 10,
     cleanSheetAway: Math.round(cleanSheetAway * 1000) / 10,
+    xgBlended,
   };
 }
