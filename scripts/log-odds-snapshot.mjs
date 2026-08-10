@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Snapshot market win probabilities for upcoming games into
-// mili_odds_snapshots. Run daily (any scheduler):
+// mili_market_snapshots. Run daily (any scheduler):
 //   15 9 * * *  cd /path/to/mili && node scripts/log-odds-snapshot.mjs
 //
 // Sources:
@@ -173,7 +173,7 @@ async function main() {
   const oddsApi = await snapshotOddsApi(rows);
 
   if (rows.length > 0) {
-    const { error } = await supabase.from('mili_odds_snapshots').insert(rows);
+    const { error } = await supabase.from('mili_market_snapshots').insert(rows);
     if (error) throw new Error(`insert failed: ${error.message}`);
   }
   console.log(`Snapshot complete: ${polymarket} polymarket + ${oddsApi} odds-api rows.`);
