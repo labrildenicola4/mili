@@ -24,6 +24,11 @@
       "import": "./dist/math.mjs",
       "require": "./dist/math.js",
       "types": "./dist/math.d.ts"
+    },
+    "./projections": {
+      "import": "./dist/projections.mjs",
+      "require": "./dist/projections.js",
+      "types": "./dist/projections.d.ts"
     }
   },
   "files": [
@@ -39,6 +44,7 @@
     "lint": "tsc --noEmit -p tsconfig.app.json",
     "score:snapshot": "node scripts/grade-prediction-snapshot.mjs",
     "backtest": "tsup && node scripts/run-backtest.mjs",
+    "backtest:pitchers": "tsup && node scripts/run-pitcher-backtest.mjs",
     "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
     "test": "tsup && node --test scripts/tests/*.test.mjs",
     "eval:agent": "tsup && node scripts/run-agent-eval.mjs",

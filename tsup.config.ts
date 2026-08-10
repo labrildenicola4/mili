@@ -54,6 +54,16 @@ export default defineConfig([
     sourcemap: true,
     clean: false,
   },
+  // Player projections — pure walk-forward engines (pitcher v1)
+  {
+    entry: { projections: 'src/lib/projections/index.ts' },
+    format: ['esm', 'cjs'],
+    dts: { tsconfig: 'tsconfig.lib.json' },
+    tsconfig: 'tsconfig.lib.json',
+    splitting: false,
+    sourcemap: true,
+    clean: false,
+  },
   // Math core — zero-dependency statistical library, exposed for unit tests
   // (scripts/tests/) and standalone consumers
   {

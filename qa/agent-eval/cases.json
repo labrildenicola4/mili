@@ -35,6 +35,15 @@
       "expect": { "toolsAny": ["get_mlb_pitch_arsenal", "get_mlb_pitcher_profile"] }
     },
     {
+      "id": "mlb-pitcher-projection",
+      "category": "prediction",
+      "prompt": "How many strikeouts should we expect from Tarik Skubal in his next start?",
+      "expect": {
+        "toolsAny": ["get_pitcher_projection"],
+        "answerMatches": ["\\d(\\.\\d)?\\s*(strikeouts|Ks|K's|K\\b)"]
+      }
+    },
+    {
       "id": "mlb-sos",
       "category": "analysis",
       "prompt": "Whose schedule has been tougher this season, the Padres or the Mets?",

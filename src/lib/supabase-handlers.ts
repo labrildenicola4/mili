@@ -2003,6 +2003,118 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       return result;
     },
 
+    get_pitcher_projection: async (args: { pitcher_name: string }) => {
+      const query = String(args.pitcher_name || '').trim().toLowerCase();
+      if (!query) return { error: 'pitcher_name is required.' };
+
+      // The projection dataset (game logs + probables) is heavy — build the
+      // tracker once and cache it; refreshed by scripts/backfill-mlb-pitchers.mjs
+      const dataKey = 'pitcherproj:data';
+      let data = toolResultCache.get(dataKey) as {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        tracker: any;
+        nameToId: Map<string, number>;
+        teamNames: Map<number, string>;
+      } | undefined;
+
+      if (!data) {
+        const { fetchAllRows } = await import('./supabase-utils');
+        const { PitcherProjectionTracker } = await import('./projections');
+        const [logsResult, probablesResult] = await Promise.all([
+          fetchAllRows(supabase, 'mili_mlb_pitcher_gamelogs',
+            'pitcher_id, game_pk, game_date, ip_outs, so, bf, gs',
+            q => q.order('game_date', { ascending: true }).order('pitcher_id', { ascending: true })),
+          fetchAllRows(supabase, 'mili_mlb_probables',
+            'game_pk, game_date, home_team_id, away_team_id, home_prob_id, home_prob_name, away_prob_id, away_prob_name, home_team_name, away_team_name',
+            q => q.order('game_date', { ascending: true })),
+        ]);
+        if (logsResult.error || !logsResult.data?.length) {
+          return { error: 'Pitcher projection data unavailable — run scripts/backfill-mlb-pitchers.mjs.' };
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const appearances = (logsResult.data as any[]).map(r => ({
+          pitcherId: r.pitcher_id, gamePk: r.game_pk, date: r.game_date,
+          ipOuts: r.ip_outs ?? 0, so: r.so ?? 0, bf: r.bf ?? 0, gs: r.gs ?? 0,
+        }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const probables = (probablesResult.data as any[] || []).map(r => ({
+          gamePk: r.game_pk, date: r.game_date,
+          homeTeamId: r.home_team_id, awayTeamId: r.away_team_id,
+          homeProbId: r.home_prob_id, awayProbId: r.away_prob_id,
+        }));
+        const tracker = new PitcherProjectionTracker(appearances, probables);
+        tracker.advanceTo('9999-12-31'); // consume all history
+
+        const nameToId = new Map<string, number>();
+        const teamNames = new Map<number, string>();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const r of probablesResult.data as any[] || []) {
+          if (r.home_prob_id && r.home_prob_name) nameToId.set(r.home_prob_name.toLowerCase(), r.home_prob_id);
+          if (r.away_prob_id && r.away_prob_name) nameToId.set(r.away_prob_name.toLowerCase(), r.away_prob_id);
+          if (r.home_team_id && r.home_team_name) teamNames.set(r.home_team_id, r.home_team_name);
+          if (r.away_team_id && r.away_team_name) teamNames.set(r.away_team_id, r.away_team_name);
+        }
+        data = { tracker, nameToId, teamNames };
+        toolResultCache.set(dataKey, data, 30 * 60_000);
+      }
+
+      // Resolve the pitcher by name
+      const matches = Array.from(data.nameToId.entries())
+        .filter(([name]) => name.includes(query) || query.includes(name));
+      if (matches.length === 0) {
+        return { error: `No starting pitcher matching "${args.pitcher_name}" in the projection data.` };
+      }
+      if (matches.length > 1 && new Set(matches.map(([, id]) => id)).size > 1) {
+        return { error: `Ambiguous pitcher name "${args.pitcher_name}"`, candidates: matches.slice(0, 5).map(([name]) => name) };
+      }
+      const [pitcherName, pitcherId] = matches[0];
+
+      // Upcoming start: today's/tomorrow's live schedule (announced probables)
+      let opponentTeamId: number | null = null;
+      let upcomingStart: { date: string; opponent: string; isHome: boolean } | null = null;
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+        for (const date of [today, tomorrow]) {
+          const schedule = await fetchMLBSchedule(date);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          for (const game of (schedule?.games as any[]) || []) {
+            if (game.away?.probablePitcher?.id === pitcherId) {
+              opponentTeamId = game.home?.teamId ?? null;
+              upcomingStart = { date, opponent: game.home?.name ?? 'unknown', isHome: false };
+            } else if (game.home?.probablePitcher?.id === pitcherId) {
+              opponentTeamId = game.away?.teamId ?? null;
+              upcomingStart = { date, opponent: game.away?.name ?? 'unknown', isHome: true };
+            }
+            if (upcomingStart) break;
+          }
+          if (upcomingStart) break;
+        }
+      } catch {
+        // Live schedule unavailable — project vs league-average opponent
+      }
+
+      const projection = data.tracker.project(pitcherId, opponentTeamId);
+      if (!projection) {
+        return { error: `Not enough starts on record to project ${pitcherName} (needs 5+).` };
+      }
+
+      return {
+        pitcher: pitcherName,
+        upcomingStart: upcomingStart ?? 'No confirmed probable start today/tomorrow — projection assumes a league-average opponent.',
+        projectedStrikeouts: Math.round(projection.projectedK * 10) / 10,
+        projectedInnings: Math.round((projection.projectedOuts / 3) * 10) / 10,
+        expectedBattersFaced: Math.round(projection.expectedBF * 10) / 10,
+        opponentStrikeoutFactor: Math.round(projection.opponentFactor * 1000) / 1000,
+        strikeoutOverProbabilities: Object.fromEntries(
+          Object.entries(projection.overProbabilities as Record<string, number>)
+            .map(([line, p]) => [`over_${line}`, `${(Number(p) * 100).toFixed(1)}%`]),
+        ),
+        basedOnStarts: projection.priorStarts,
+        method: 'Marcel-class shrunk rates, recency-weighted, opponent-adjusted. Walk-forward measured: K MAE 1.80 vs 1.82 naive / 2.11 league; over-probabilities calibrated within 2 points (qa/projections).',
+      };
+    },
+
     get_strength_of_schedule: async (args: { sport: string; team: string }) => {
       const cacheKey = `sos:${args.sport}:${args.team}`;
       const cached = toolResultCache.get(cacheKey);

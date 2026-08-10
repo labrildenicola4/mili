@@ -1,0 +1,8 @@
+// Player projection engines — walk-forward measured before anything ships.
+// v1: MLB starting pitchers (strikeouts, innings) from mili_mlb_pitcher_gamelogs.
+
+export {
+  PitcherProjectionTracker, runPitcherBacktest, DEFAULT_PITCHER_OPTIONS,
+  type PitcherAppearance, type ProbableStart,
+  type PitcherProjection, type PitcherProjectionOptions, type PitcherBacktestResult,
+} from './pitcher';

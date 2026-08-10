@@ -1235,6 +1235,18 @@ const get_schedule_factors: FunctionDeclaration = {
   },
 };
 
+const get_pitcher_projection: FunctionDeclaration = {
+  name: 'get_pitcher_projection',
+  description: 'Project an MLB starting pitcher\'s next start: expected strikeouts, innings, and over/under probabilities for common strikeout lines, adjusted for the opponent\'s strikeout-proneness. Walk-forward measured (beats naive baselines; prop probabilities calibrated within 2 points). Use for "how many strikeouts", pitcher prop lines, or next-start expectation questions.',
+  parametersJsonSchema: {
+    type: 'object',
+    properties: {
+      pitcher_name: { type: 'string', description: 'Pitcher name (e.g., "Aaron Nola", "Tarik Skubal")' },
+    },
+    required: ['pitcher_name'],
+  },
+};
+
 const get_strength_of_schedule: FunctionDeclaration = {
   name: 'get_strength_of_schedule',
   description: 'Measure how tough or easy a team\'s schedule has been this season: RPI-style strength of schedule from opponent win% (1st order) and opponents\'-opponents win% (2nd order), with a league-wide SOS rank. Use for any "who has had the tougher/harder/easier schedule" question or when judging whether a record is inflated by weak competition — call once per team to compare two teams.',
@@ -1343,7 +1355,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   // Advanced Analytics (Moneyball Engine)
   get_advanced_stats, get_market_odds, find_value_opportunities,
   get_model_probability, get_prediction_calibration, run_scoring_simulation,
-  get_schedule_factors, get_strength_of_schedule,
+  get_schedule_factors, get_strength_of_schedule, get_pitcher_projection,
   // Moneyball — Player Impact, Line Movement, Performance
   get_player_impact, get_line_movement, get_value_record, get_model_performance,
 ];
