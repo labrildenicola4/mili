@@ -23,6 +23,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { createSupabaseFromEnv, fetchAllRows } from './lib/common.mjs';
+import { buildNflEpaExtras } from './lib/football-epa.mjs';
 import {
   runWalkForwardBacktest, renderBacktestReport,
   runSoccerBacktest, renderSoccerReport, aggregateSoccerModelMetrics,
@@ -90,8 +91,11 @@ const GAME_COLUMNS = 'espn_game_id, game_date, kickoff, home_team_id, away_team_
 async function fetchUsGames(supabase, sport) {
   const sportType = SPORT_TYPE_MAP[sport];
   const table = HISTORY_SPORTS.has(sport) ? 'espn_games_history' : 'espn_games_cache';
+  const columns = HISTORY_SPORTS.has(sport)
+    ? `${GAME_COLUMNS}, home_team_abbrev, away_team_abbrev, season_year`
+    : GAME_COLUMNS;
   const rows = await fetchAllRows(
-    supabase, table, GAME_COLUMNS,
+    supabase, table, columns,
     q => {
       let query = q.eq('sport_type', sportType);
       query = HISTORY_SPORTS.has(sport)
@@ -121,6 +125,10 @@ async function fetchUsGames(supabase, sport) {
     homeScore: row.home_score ?? 0,
     awayScore: row.away_score ?? 0,
     neutralSite: row.neutral_site,
+    // history-table extras used by the EPA matcher (undefined for cache sports)
+    homeAbbrev: row.home_team_abbrev,
+    awayAbbrev: row.away_team_abbrev,
+    seasonYear: row.season_year,
   }));
 }
 
@@ -204,25 +212,47 @@ async function runMlb(supabase, games, options) {
 // comparison variant.
 const SEASON_REGRESSION = { enabled: true, gapDays: 60, retain: 0.75 };
 
-function runFootball(sport, games, options) {
+// Measured and rejected football variants (Aug 2026), kept out of the panel:
+// raw multi-season Elo (worse Brier than season-regressed), marginStdDevDiff +
+// oneScoreWinPctDiff rich features (NFL 0.2223 vs 0.2215).
+async function runFootball(supabase, sport, games, options) {
   const regressed = runWalkForwardBacktest(sport, games, {
     ...options,
     seasonRegression: SEASON_REGRESSION,
   });
-  // Rich features: the consistency/close-game signals production computes
-  // but never trains on, now walk-forward inside the engine
-  const rich = runWalkForwardBacktest(sport, games, {
-    ...options,
-    seasonRegression: SEASON_REGRESSION,
-    regression: {
-      ...(options?.regression || {}),
-      features: [...BASE_FEATURE_NAMES, 'marginStdDevDiff', 'oneScoreWinPctDiff'],
-    },
-  });
-  rich.variant = 'rich features';
-  const raw = runWalkForwardBacktest(sport, games, options);
-  raw.variant = 'raw multi-season elo';
-  return [regressed, rich, raw];
+  const results = [regressed];
+
+  if (sport === 'nfl') {
+    // nflverse EPA: the standard public upgrade over box-score features.
+    // Measured Aug 2026: [eloDiff, netEpaDiff] regression gives the best
+    // Brier (0.2201 vs 0.2215) -> it is the NFL DEFAULT when EPA data
+    // exists; base4 and full-feature runs stay as comparison variants.
+    const epaRows = await fetchAllRows(
+      supabase, 'mili_nfl_team_game_epa',
+      'game_id, team, season, week, season_type, off_epa',
+      q => q.order('season', { ascending: true }).order('week', { ascending: true }).order('team', { ascending: true }),
+    );
+    if (epaRows.length > 0) {
+      const { extrasByGameId, diagnostics } = buildNflEpaExtras(games, epaRows);
+      process.stderr.write(`epa matched ${diagnostics.matched}/${diagnostics.nflverseGames} nflverse games. `);
+      const enriched = games.map(g => ({ ...g, extras: extrasByGameId.get(g.gameId) }));
+      const epaLean = runWalkForwardBacktest(sport, enriched, {
+        ...options,
+        seasonRegression: SEASON_REGRESSION,
+        regression: { ...(options?.regression || {}), features: ['eloDiff', 'netEpaDiff'] },
+      });
+      const epaFull = runWalkForwardBacktest(sport, enriched, {
+        ...options,
+        seasonRegression: SEASON_REGRESSION,
+        regression: { ...(options?.regression || {}), features: [...BASE_FEATURE_NAMES, 'netEpaDiff'] },
+      });
+      epaFull.variant = 'epa full features';
+      regressed.variant = 'base4 (no epa)';
+      return [epaLean, epaFull, regressed];
+    }
+    process.stderr.write('(no EPA data — run scripts/backfill-nfl-epa.mjs) ');
+  }
+  return results;
 }
 
 // Soccer model variants. Decay (RPS 0.2108) and home/away split (0.2149)
@@ -231,7 +261,10 @@ function runFootball(sport, games, options) {
 // where covered (big-5 leagues via scripts/backfill-understat-xg.mjs).
 const SOCCER_VARIANTS = [
   { label: 'expanding (production)', options: {} },
+  { label: 'xg-blend 0.5', options: { xgWeight: 0.5 } },
   { label: 'xg-blend 0.7', options: { xgWeight: 0.7 } },
+  { label: 'xg-blend 0.9', options: { xgWeight: 0.9 } },
+  { label: 'xg 0.7 + dixon-coles', options: { xgWeight: 0.7, dixonColesRho: -0.13 } },
 ];
 
 function normalizeName(value) {
@@ -243,6 +276,15 @@ function normalizeName(value) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+// fixtures_cache name -> Understat name, where prefix matching can't bridge
+const XG_NAME_ALIASES = new Map([
+  ['bayern munchen', 'bayern munich'],
+  ['1 fc koln', 'fc cologne'],
+  ['as roma', 'roma'],
+  ['red star fc 93', 'red star'],
+  ['sc paderborn 07', 'paderborn'],
+]);
 
 /** Attach Understat homeXg/awayXg to fixtures (in place). Returns coverage. */
 async function attachXg(supabase, byLeague) {
@@ -274,18 +316,21 @@ async function attachXg(supabase, byLeague) {
     const cacheKey = `${leagueCode}|${fixtureName}`;
     if (resolutionCache.has(cacheKey)) return resolutionCache.get(cacheKey);
     const candidates = understatTeams.get(leagueCode);
-    const norm = normalizeName(fixtureName);
+    let norm = normalizeName(fixtureName);
+    norm = XG_NAME_ALIASES.get(norm) || norm;
     let resolved = null;
     if (candidates) {
       if (candidates.has(norm)) {
         resolved = norm;
       } else {
-        const fixtureTokens = norm.split(' ').filter(t => t.length >= 5);
+        // Unique 4+-char token-prefix overlap, skipping generic club words
+        const GENERIC = new Set(['borussia', 'united', 'city', 'real', 'club', 'athletic', 'sporting', 'olympique', 'stade']);
+        const fixtureTokens = norm.split(' ').filter(t => t.length >= 4 && !GENERIC.has(t));
         const hits = [];
         for (const candidate of candidates) {
-          const candidateTokens = candidate.split(' ');
+          const candidateTokens = candidate.split(' ').filter(t => !GENERIC.has(t));
           const overlap = fixtureTokens.some(ft => candidateTokens.some(ct =>
-            ct.slice(0, 5) === ft.slice(0, 5)));
+            ct.slice(0, 4) === ft.slice(0, 4)));
           if (overlap) hits.push(candidate);
         }
         if (hits.length === 1) resolved = hits[0];
@@ -395,7 +440,7 @@ async function main() {
     process.stderr.write(`${games.length} final games. Replaying... `);
     let sportResults;
     if (sport === 'mlb') sportResults = await runMlb(supabase, games, options);
-    else if (HISTORY_SPORTS.has(sport)) sportResults = runFootball(sport, games, options);
+    else if (HISTORY_SPORTS.has(sport)) sportResults = await runFootball(supabase, sport, games, options);
     else sportResults = [runWalkForwardBacktest(sport, games, options)];
     process.stderr.write(`graded ${sportResults[0].counts.graded}` +
       (sportResults.length > 1 ? ` (${sportResults.length} variants)` : '') + '.\n');

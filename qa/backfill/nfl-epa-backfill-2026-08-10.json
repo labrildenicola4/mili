@@ -1,0 +1,23 @@
+{
+  "startedAt": "2026-08-10T15:28:41.148Z",
+  "dryRun": false,
+  "seasons": {
+    "2023": {
+      "rows": 570,
+      "skipped": 0
+    },
+    "2024": {
+      "rows": 570,
+      "skipped": 0
+    },
+    "2025": {
+      "rows": 570,
+      "skipped": 0
+    },
+    "2026": {
+      "error": "HTTP 404 for season 2026"
+    }
+  },
+  "totalRows": 1710,
+  "finishedAt": "2026-08-10T15:28:45.073Z"
+}

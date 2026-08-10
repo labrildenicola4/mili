@@ -479,6 +479,19 @@ console.log('Soccer xG blend:');
     `X=${finalX.pHome} Y=${finalY.pHome}`);
   check('xG widens the X-vs-Y gap versus goals-only',
     (finalX.pHome - finalY.pHome) > (plainX.pHome - plainY.pHome) + 0.02);
+
+  // Dixon-Coles: negative rho must RAISE draw probability (low-score
+  // dependence) while probabilities stay a distribution
+  const plainDc = runSoccerBacktest('XGT', fixtures);
+  const withDc = runSoccerBacktest('XGT', fixtures, { dixonColesRho: -0.13 });
+  const drawsUp = withDc.predictions.every((p, i) =>
+    p.pDraw >= plainDc.predictions[i].pDraw - 1e-9);
+  check('dixon-coles (rho<0) raises draw probability', drawsUp &&
+    withDc.predictions.some((p, i) => p.pDraw > plainDc.predictions[i].pDraw + 0.005));
+  check('dixon-coles probs still sum to 1',
+    withDc.predictions.every(p => Math.abs(p.pHome + p.pDraw + p.pAway - 1) < 2e-3));
+  check('rho=0 identity', JSON.stringify(plainDc.predictions) ===
+    JSON.stringify(runSoccerBacktest('XGT', fixtures, { dixonColesRho: 0 }).predictions));
 }
 
 // ---------------------------------------------------------------

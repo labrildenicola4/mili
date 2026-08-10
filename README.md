@@ -51,21 +51,24 @@ Measured on ~14,900 real games and matches across seven sports (August 2026 — 
 | --- | --- | --- | --- | --- | --- |
 | NBA | 649 | **69.2%** | 56.0% home-pick | 0.197 | Real signal, well calibrated |
 | CFB | 1,306 | **69.7%** | 63.8% home-pick | 0.194 | Strong (2 seasons, offseason-regressed Elo) |
-| NFL | 772 | **65.0%** | 54.9% home-pick | 0.222 | At the public-model bar (3 seasons) |
+| NFL | 772 | **65.0%** | 54.9% home-pick | 0.220 | At the public-model bar; nflverse EPA in the regression (3 seasons) |
 | NCAAB | 1,709 | **65.2%** | 59.8% home-pick | 0.215 | Solid edge over baseline |
 | NHL | 580 | **57.9%** | 52.2% home-pick | 0.245 | Modest edge; the blend beats either source alone |
 | MLB | 2,268 | 54.2% | 53.2% home-pick | 0.249 | ≈ home-pick; see the pitcher experiments below |
-| Soccer (3-way) | 3,493 | **50.6%** | 44.2% league-frequency | RPS 0.209 vs 0.230 | xG-blended strengths (Understat, big-5) — RPS improved in all five covered leagues; draw mass calibrated (24.0% vs 25.5% actual) |
+| Soccer (3-way) | 3,493 | **50.8%** | 44.2% league-frequency | RPS 0.210 vs 0.230 | xG-blended strengths (Understat, big-5, weight grid-tuned) — RPS improved in every covered league; draw mass calibrated |
 
 High-confidence picks are trustworthy where it matters: NBA picks at 75%+ confidence hit 85.9%, NCAAB 84.8%. Model choices are measured, not guessed — including the negative results:
 
-- **Soccer xG blend (adopted).** Understat per-match xG (free, 3,504 team-match rows across the big-5 leagues) blended into walk-forward attack/defense strengths at weight 0.7: aggregate RPS 0.2095 vs 0.2102 with RPS improved in *every* covered league — expected goals are signal where final scores are noise.
+- **NFL EPA (adopted).** nflverse per-game team EPA (free data releases, 1,710 team-game rows, 100% matched to cached games) as a walk-forward regression feature: best Brier 0.2201 vs 0.2215 without it. The lean [eloDiff, netEpaDiff] form beat the kitchen-sink form — fewer, better features win.
+- **Soccer xG blend (adopted, weight grid-tuned).** Understat per-match xG (free, 3,504 team-match rows, big-5 leagues) blended into walk-forward attack/defense strengths; a 0.5/0.7/0.9 grid picked 0.5 (RPS 0.2096 vs 0.2102, accuracy 50.8%), improving RPS in every covered league — expected goals are signal where final scores are noise. Dixon-Coles low-score correction measured neutral at one season of depth and stays a documented variant.
 - **Football offseason Elo regression (adopted).** Regressing ratings 25% toward the mean across offseason gaps improves probability quality at equal accuracy (NFL Brier 0.2215 vs 0.2236) — now the multi-season football default.
 - **MLB pitcher features (two clean negatives).** Backfilled announced probable starters (free MLB Stats API, 2,406 games, 15,859 pitcher lines), then tested walk-forward starter FIP vs league average *and* starter-vs-own-rotation deviation. Both moved Brier by ≤0.0004: team Elo already prices rotation strength. The variants ship in the report; production stays Elo-only for MLB.
 - **Football consistency features (rejected).** Margin-stddev and close-game-record differentials — the features production computed but never trained on — measured slightly *worse* when actually trained walk-forward (NFL 0.2223 vs 0.2215). Computing a feature is not a reason to ship it.
 - **Soccer recency decay and home/away splits (rejected).** Both measured worse than the expanding-average shape at one season of data depth (RPS 0.2108 / 0.2149 vs 0.2102).
 
 The predictor itself now enforces train/predict feature parity: an earlier version computed sport-specific metrics at prediction time and silently sliced them off to fit the trained model's shape — they now feed the narrative key factors only, and any feature that wants into the probability must first win in the walk-forward harness.
+
+Two time-series pipelines run daily because their history cannot be reconstructed later: `scripts/log-odds-snapshot.mjs` records market win probabilities (Polymarket free; The Odds API within its free tier when a key is set) — the eventual market ensemble source and the only true accuracy benchmark — and `scripts/snapshot-injuries.mjs` records league injury reports (free ESPN API) so next season's models can be injury-aware and honestly backtested.
 
 Ensemble weights are per-sport and set by these measurements (`src/lib/model/weights.ts`).
 

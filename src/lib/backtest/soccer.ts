@@ -63,6 +63,13 @@ export interface SoccerBacktestOptions {
    * xG only shapes the strength estimates — it is pre-game-known history.
    */
   xgWeight: number;
+  /**
+   * Dixon-Coles low-score dependence correction. Independent Poisson
+   * underrates 0-0/1-1 draws; the classic fix multiplies the four low-score
+   * cells by tau(ρ) and renormalizes. Typical fitted values ρ ≈ -0.10 to
+   * -0.15; 0 disables (production behavior).
+   */
+  dixonColesRho: number;
 }
 
 export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
@@ -76,6 +83,7 @@ export const DEFAULT_SOCCER_OPTIONS: SoccerBacktestOptions = {
   decay: 1,
   homeAwaySplit: false,
   xgWeight: 0,
+  dixonColesRho: 0,
 };
 
 /** Side-specific rates need this many matches on that side before they engage */
@@ -325,10 +333,28 @@ export function runSoccerBacktest(
       sideStrength(home, 'defense', 'home', avgAwayEff));
 
     const grid = poissonMatchGrid(homeLambda, awayLambda, options.maxGoals);
-    const total = grid.homeWin + grid.draw + grid.awayWin;
-    const pHome = grid.homeWin / total;
-    const pDraw = grid.draw / total;
-    const pAway = grid.awayWin / total;
+    let { homeWin, draw, awayWin } = grid;
+    const rho = options.dixonColesRho;
+    if (rho !== 0 && grid.grid.length > 1) {
+      // Dixon-Coles tau on the four low-score cells, then re-sum the grid
+      const cells = grid.grid.map(row => [...row]);
+      cells[0][0] *= 1 - homeLambda * awayLambda * rho;
+      cells[0][1] *= 1 + homeLambda * rho;
+      cells[1][0] *= 1 + awayLambda * rho;
+      cells[1][1] *= 1 - rho;
+      homeWin = 0; draw = 0; awayWin = 0;
+      for (let h = 0; h < cells.length; h += 1) {
+        for (let a = 0; a < cells[h].length; a += 1) {
+          if (h > a) homeWin += cells[h][a];
+          else if (h === a) draw += cells[h][a];
+          else awayWin += cells[h][a];
+        }
+      }
+    }
+    const total = homeWin + draw + awayWin;
+    const pHome = homeWin / total;
+    const pDraw = draw / total;
+    const pAway = awayWin / total;
 
     const outcome = outcomeOf(fixture.homeScore, fixture.awayScore);
     const graded =
