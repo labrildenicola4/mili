@@ -10,6 +10,7 @@ import {
   normalCDF, normalInverseCDF,
   fitLogistic, predictLogistic,
   poissonPMF, poissonMatchGrid,
+  binomialPMF, binomialAtLeast, binomialAtLeastFractionalN,
   americanToImplied, americanToDecimal, removeVig, kellyCriterion,
 } from '../../dist/math.mjs';
 
@@ -100,6 +101,33 @@ test('poissonMatchGrid: symmetric lambdas -> symmetric outcome probs', () => {
   // Higher home lambda must raise home-win probability
   const tilted = poissonMatchGrid(2.0, 1.0, 10);
   assert.ok(tilted.homeWin > grid.homeWin);
+});
+
+test('binomialPMF: hand-computed values, sums to 1', () => {
+  approx(binomialPMF(2, 4, 0.5), 6 / 16);                  // C(4,2)/2^4
+  approx(binomialPMF(0, 4, 0.25), 0.75 ** 4);
+  approx(binomialPMF(4, 4, 0.25), 0.25 ** 4);
+  let total = 0;
+  for (let k = 0; k <= 6; k++) total += binomialPMF(k, 6, 0.3);
+  approx(total, 1);
+  assert.equal(binomialPMF(5, 4, 0.5), 0);                 // k > n impossible
+  assert.equal(binomialPMF(0, 3, 0), 1);                   // degenerate p
+});
+
+test('binomialAtLeast: complements and boundaries', () => {
+  approx(binomialAtLeast(1, 4, 0.25), 1 - 0.75 ** 4);
+  approx(binomialAtLeast(2, 4, 0.25), 1 - 0.75 ** 4 - 4 * 0.25 * 0.75 ** 3);
+  assert.equal(binomialAtLeast(0, 4, 0.25), 1);
+  assert.equal(binomialAtLeast(5, 4, 0.25), 0);
+});
+
+test('binomialAtLeastFractionalN: interpolates between whole trial counts', () => {
+  const lo = binomialAtLeast(1, 4, 0.2);
+  const hi = binomialAtLeast(1, 5, 0.2);
+  approx(binomialAtLeastFractionalN(1, 4.5, 0.2), (lo + hi) / 2);
+  approx(binomialAtLeastFractionalN(1, 4, 0.2), lo);       // integer n passthrough
+  const quarter = binomialAtLeastFractionalN(1, 4.25, 0.2);
+  assert.ok(quarter > lo && quarter < hi);
 });
 
 test('odds conversion: implied probabilities and vig removal', () => {

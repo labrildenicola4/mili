@@ -58,6 +58,14 @@ export interface PitcherProjectionOptions {
    * rate(K/BF) x expected BF — composition multiplies two estimation errors
    */
   directK: boolean;
+  /**
+   * Weight on the walk-forward residual-mean correction: as starts are
+   * consumed, the tracker records (actual K - raw projected K) for pitchers
+   * past the gating bar, decayed slowly; project() adds this weight times
+   * the running mean. Corrects population-level bias (projections measured
+   * ~0.2 K hot) using only past residuals — no lookahead.
+   */
+  kBiasWeight: number;
   /** Prior starts required before a projection is graded */
   minPriorStarts: number;
   /** League appearances consumed before any grading */
@@ -70,6 +78,11 @@ export interface PitcherProjectionOptions {
  * every calibration bin within 2 points. Panel measured: heavier workload
  * shrinkage loses (established workloads are sticky), direct-K loses to
  * rate x BF, full opponent alpha adds nothing over damped.
+ *
+ * kBiasWeight 1 (Dec 2026, chosen on the same pre-Aug-10 starts): raw
+ * projections ran 0.12 K hot (5.07 vs 4.95 actual); the walk-forward
+ * residual-mean correction brings the mean to 4.96 and K MAE 1.799 -> 1.793
+ * at equal prop Brier. Uses only residuals from starts already played.
  */
 export const DEFAULT_PITCHER_OPTIONS: PitcherProjectionOptions = {
   decay: 0.97,
@@ -78,9 +91,15 @@ export const DEFAULT_PITCHER_OPTIONS: PitcherProjectionOptions = {
   opponentShrinkBF: 300,
   opponentAlpha: 0.5,
   directK: false,
+  kBiasWeight: 1,
   minPriorStarts: 5,
   minLeagueAppearances: 500,
 };
+
+/** Per-residual decay for the bias tracker (~140-start half-life) */
+const BIAS_DECAY = 0.995;
+/** Effective residuals required before the bias correction turns on */
+const BIAS_MIN_COUNT = 30;
 
 export interface PitcherProjection {
   expectedBF: number;
@@ -120,6 +139,7 @@ export class PitcherProjectionTracker {
   private pitchers = new Map<number, PitcherState>();
   private teams = new Map<number, TeamState>();
   private league = { bf: 0, k: 0, outs: 0, starts: 0, appearances: 0 };
+  private bias = { residW: 0, countW: 0 };
   private options: PitcherProjectionOptions;
 
   constructor(
@@ -160,6 +180,18 @@ export class PitcherProjectionTracker {
         };
         this.pitchers.set(appearance.pitcherId, pitcher);
       }
+
+      // Residual for the bias tracker — projected from state BEFORE this
+      // start is absorbed, mirroring the graded population's gating
+      if (this.options.kBiasWeight > 0 && appearance.gs === 1
+        && pitcher.starts >= this.options.minPriorStarts && this.leagueReady()) {
+        const raw = this.project(appearance.pitcherId, appearance.opponentTeamId, false);
+        if (raw) {
+          this.bias.residW = BIAS_DECAY * this.bias.residW + (appearance.so - raw.projectedK);
+          this.bias.countW = BIAS_DECAY * this.bias.countW + 1;
+        }
+      }
+
       pitcher.bfAllW = decay * pitcher.bfAllW + appearance.bf;
       pitcher.kAllW = decay * pitcher.kAllW + appearance.so;
       if (appearance.gs === 1) {
@@ -215,7 +247,7 @@ export class PitcherProjectionTracker {
     return (this.league.k / Math.max(1, this.league.bf)) * Math.min(bfPerStart, 26);
   }
 
-  project(pitcherId: number, opponentTeamId: number | null): PitcherProjection | null {
+  project(pitcherId: number, opponentTeamId: number | null, applyBias = true): PitcherProjection | null {
     const pitcher = this.pitchers.get(pitcherId);
     if (!pitcher || !this.leagueReady()) return null;
 
@@ -250,7 +282,10 @@ export class PitcherProjectionTracker {
     const kPerStart = pitcher.startKW / Math.max(pitcher.startsW, 1e-6);
     const directProjK = shrinkW * kPerStart + (1 - shrinkW) * this.leagueKPerStart();
 
-    const projectedK = (this.options.directK ? directProjK : expectedBF * kRate) * opponentFactor;
+    let projectedK = (this.options.directK ? directProjK : expectedBF * kRate) * opponentFactor;
+    if (applyBias && this.options.kBiasWeight > 0 && this.bias.countW >= BIAS_MIN_COUNT) {
+      projectedK = Math.max(0, projectedK + this.options.kBiasWeight * (this.bias.residW / this.bias.countW));
+    }
     const overProbabilities: Record<string, number> = {};
     for (const line of PROP_LINES) {
       // P(K > line) with half-lines: P(K >= ceil(line)) = 1 - CDF(floor(line))

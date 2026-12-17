@@ -6,13 +6,15 @@
 // Rates shrink toward league by PA using stabilization-sized constants;
 // platoon rates shrink toward the hitter's OWN overall rate (a platoon split
 // is a small-sample correction on top of true talent, not a separate skill).
-// Prop probabilities use Poisson means — dispersion is measured and reported.
+// Prop probabilities use a dispersion-matched Poisson/binomial mixture for
+// hit and HR counts, and a compound hits-times-singles-fraction model for
+// the TB 1.5 line — both grid-picked on prop Brier and calibration.
 //
 // Everything is walk-forward: a projection consumes only games strictly
 // before its date, and the backtest grades against actual lines plus the fan
 // baseline (the hitter's own season-to-date per-game averages).
 
-import { mean, poissonCDF, calibrationCurve } from '../math';
+import { mean, poissonCDF, binomialAtLeastFractionalN, calibrationCurve } from '../math';
 import type { CalibrationBin } from '../backtest/types';
 import type { ProbableStart } from './pitcher';
 
@@ -23,6 +25,7 @@ export interface HitterAppearance {
   teamId: number | null;
   pa: number;
   hits: number;
+  singles: number;
   totalBases: number;
   homeRuns: number;
 }
@@ -41,6 +44,24 @@ export interface HitterProjectionOptions {
   /** Platoon: blend vs-hand rates (0 = off) shrunk by this many PA toward the hitter's overall rate */
   platoonShrinkPA: number;
   usePlatoon: boolean;
+  /**
+   * Weight on the binomial(PA, rate) count model for hits/HR props; the
+   * remainder stays Poisson (a probability mixture of the two counts).
+   * Hits are measured under-dispersed vs Poisson (Var/Mean 0.91), but a
+   * fixed-PA binomial over-corrects (1 - p = 0.76) because game-to-game PA
+   * and matchup variance add dispersion back. The mixture's Var/Mean is
+   * 1 - w*p, so dispersion-matching predicts w = 0.375; the grid decides.
+   * TB props stay Poisson at any weight — one PA can be worth 1-4 bases,
+   * so TB is not a Bernoulli count.
+   */
+  binomialWeight: number;
+  /**
+   * Compound TB O1.5 model: P(TB >= 2) = P(H >= 1) - P(H = 1) * P(single | hit),
+   * an exact identity (a no-hit game has 0 TB; a multi-hit game always has 2+)
+   * given the hit-count model and the hitter's shrunk singles-per-hit rate.
+   * Off = Poisson on the projected TB mean.
+   */
+  tbCompound: boolean;
   minPriorGames: number;
   minLeaguePA: number;
 }
@@ -50,9 +71,14 @@ export interface HitterProjectionOptions {
  * hits MAE 0.6843 and TB MAE 1.3145 both beat the fan baseline (0.6874 /
  * 1.3200); platoon earns its seat on TB/HR. HR MAE nominally trails the fan
  * baseline — MAE rewards always-guessing-low on rare events; the HR prop
- * Brier is the honest metric there. Known limitation: hits are
- * under-dispersed vs Poisson (Var/Mean 0.91), so 30-50% multi-hit forecasts
- * run ~6 points hot — binomial(PA, rate) props are the next refinement.
+ * Brier is the honest metric there.
+ *
+ * Count model (grid-picked): binomialWeight 0.375 — pure Poisson leaves
+ * 30-50% forecasts ~6 points hot (hits Var/Mean 0.91), pure binomial
+ * over-corrects to a hot 50-60% bin; the mixture's Var/Mean is 1 - w*p, and
+ * the dispersion-matched w=0.375 also won the Brier grid. tbCompound fixed
+ * the worst prop: TB O1.5 Brier 0.2240 -> 0.2187, and every calibration bin
+ * with n > 1000 landed within 1.1 points (was ~6 hot in 30-50%).
  */
 export const DEFAULT_HITTER_OPTIONS: HitterProjectionOptions = {
   decay: 0.99,
@@ -62,6 +88,8 @@ export const DEFAULT_HITTER_OPTIONS: HitterProjectionOptions = {
   paShrinkGames: 5,
   platoonShrinkPA: 120,
   usePlatoon: true,
+  binomialWeight: 0.375,
+  tbCompound: true,
   minPriorGames: 15,
   minLeaguePA: 5000,
 };
@@ -71,7 +99,7 @@ export interface HitterProjection {
   projectedHits: number;
   projectedTotalBases: number;
   projectedHomeRuns: number;
-  /** Poisson over-probabilities for staple prop lines */
+  /** Over-probabilities for staple prop lines (see binomialWeight/tbCompound) */
   overProbabilities: {
     hits_0_5: number;
     hits_1_5: number;
@@ -82,7 +110,7 @@ export interface HitterProjection {
   priorGames: number;
 }
 
-interface RateSums { pa: number; hits: number; tb: number; hr: number }
+interface RateSums { pa: number; hits: number; singles: number; tb: number; hr: number }
 
 interface HitterState {
   overall: RateSums;      // decayed
@@ -99,14 +127,14 @@ interface HitterState {
 }
 
 function emptySums(): RateSums {
-  return { pa: 0, hits: 0, tb: 0, hr: 0 };
+  return { pa: 0, hits: 0, singles: 0, tb: 0, hr: 0 };
 }
 
 export class HitterProjectionTracker {
   private appearances: Array<HitterAppearance & { starterHand: Hand | null }>;
   private cursor = 0;
   private hitters = new Map<number, HitterState>();
-  private league = { pa: 0, hits: 0, tb: 0, hr: 0, games: 0 };
+  private league = { pa: 0, hits: 0, singles: 0, tb: 0, hr: 0, games: 0 };
   private options: HitterProjectionOptions;
   private pitcherHand: Map<number, Hand>;
 
@@ -157,11 +185,12 @@ export class HitterProjectionTracker {
       }
 
       const applyDecay = (sums: RateSums) => {
-        sums.pa *= decay; sums.hits *= decay; sums.tb *= decay; sums.hr *= decay;
+        sums.pa *= decay; sums.hits *= decay; sums.singles *= decay; sums.tb *= decay; sums.hr *= decay;
       };
       const add = (sums: RateSums) => {
         sums.pa += appearance.pa;
         sums.hits += appearance.hits;
+        sums.singles += appearance.singles;
         sums.tb += appearance.totalBases;
         sums.hr += appearance.homeRuns;
       };
@@ -184,6 +213,7 @@ export class HitterProjectionTracker {
 
       this.league.pa += appearance.pa;
       this.league.hits += appearance.hits;
+      this.league.singles += appearance.singles;
       this.league.tb += appearance.totalBases;
       this.league.hr += appearance.homeRuns;
       this.league.games += 1;
@@ -216,6 +246,34 @@ export class HitterProjectionTracker {
       tb: this.league.tb / games,
       hr: this.league.hr / games,
     };
+  }
+
+  /** P(count >= k) as a binomialWeight mixture of binomial(PA, rate) and Poisson(mean) */
+  private mixedAtLeast(k: number, meanCount: number, expectedPA: number, rate: number): number {
+    const poisson = 1 - poissonCDF(k - 1, meanCount);
+    const w = this.options.binomialWeight;
+    if (w <= 0) return poisson;
+    const binomial = binomialAtLeastFractionalN(k, expectedPA, rate);
+    return w * binomial + (1 - w) * poisson;
+  }
+
+  /** Shrinkage hits for the singles-per-hit fraction in the compound TB model */
+  private static readonly SINGLES_SHRINK_HITS = 100;
+
+  private tbOver1_5(
+    hitter: HitterState, projectedHits: number, projectedTotalBases: number,
+    expectedPA: number, hitRate: number,
+  ): number {
+    if (!this.options.tbCompound) return 1 - poissonCDF(1, projectedTotalBases);
+    const pGe1 = this.mixedAtLeast(1, projectedHits, expectedPA, hitRate);
+    const pGe2 = this.mixedAtLeast(2, projectedHits, expectedPA, hitRate);
+    const leagueSingleFraction = this.league.hits > 0 ? this.league.singles / this.league.hits : 0.65;
+    const shrink = HitterProjectionTracker.SINGLES_SHRINK_HITS;
+    const singleFraction = (hitter.overall.singles + shrink * leagueSingleFraction)
+      / (hitter.overall.hits + shrink);
+    // P(TB >= 2) = P(H >= 1) - P(H = 1) * P(single | hit): exact given the
+    // count model — 0 hits is 0 TB, 2+ hits is always 2+ TB
+    return pGe1 - (pGe1 - pGe2) * singleFraction;
   }
 
   project(batterId: number, opposingStarterId: number | null): HitterProjection | null {
@@ -267,10 +325,10 @@ export class HitterProjectionTracker {
       projectedTotalBases,
       projectedHomeRuns,
       overProbabilities: {
-        hits_0_5: 1 - poissonCDF(0, projectedHits),
-        hits_1_5: 1 - poissonCDF(1, projectedHits),
-        totalBases_1_5: 1 - poissonCDF(1, projectedTotalBases),
-        homeRun: 1 - poissonCDF(0, projectedHomeRuns),
+        hits_0_5: this.mixedAtLeast(1, projectedHits, expectedPA, hitRate),
+        hits_1_5: this.mixedAtLeast(2, projectedHits, expectedPA, hitRate),
+        totalBases_1_5: this.tbOver1_5(hitter, projectedHits, projectedTotalBases, expectedPA, hitRate),
+        homeRun: this.mixedAtLeast(1, projectedHomeRuns, expectedPA, hrRate),
       },
       vsHand,
       priorGames: hitter.games,
@@ -290,6 +348,7 @@ export interface HitterBacktestResult {
   totalBases: { mae: number; naiveMae: number; leagueMae: number };
   homeRuns: { mae: number; naiveMae: number; leagueMae: number };
   propBrier: number;
+  propBrierByType: { hits_0_5: number; hits_1_5: number; totalBases_1_5: number; homeRun: number };
   propCalibration: CalibrationBin[];
   hitsDispersionRatio: number;
 }
@@ -374,6 +433,16 @@ export function runHitterBacktest(
   const propBrier = propForecasts.length
     ? propForecasts.reduce((s, p, i) => s + (p - propOutcomes[i]) ** 2, 0) / propForecasts.length
     : 0;
+  // Forecasts were pushed in a fixed 4-cycle: hits_0_5, hits_1_5, totalBases_1_5, homeRun
+  const brierOfStride = (offset: number) => {
+    let sum = 0;
+    let n = 0;
+    for (let i = offset; i < propForecasts.length; i += 4) {
+      sum += (propForecasts[i] - propOutcomes[i]) ** 2;
+      n += 1;
+    }
+    return n ? sum / n : 0;
+  };
 
   return {
     variant,
@@ -383,6 +452,12 @@ export function runHitterBacktest(
     totalBases: { mae: mean(errs.tb), naiveMae: mean(naiveErrs.tb), leagueMae: mean(leagueErrs.tb) },
     homeRuns: { mae: mean(errs.hr), naiveMae: mean(naiveErrs.hr), leagueMae: mean(leagueErrs.hr) },
     propBrier,
+    propBrierByType: {
+      hits_0_5: brierOfStride(0),
+      hits_1_5: brierOfStride(1),
+      totalBases_1_5: brierOfStride(2),
+      homeRun: brierOfStride(3),
+    },
     propCalibration: calibrationCurve(propForecasts, propOutcomes, 10).map(bucket => ({
       range: bucket.binRange,
       count: bucket.count,

@@ -20,13 +20,17 @@ const VARIANTS = [
   // workloadShrinkStarts 10 measured as over-shrinkage (dragged established
   // pitchers ~25% to league mean and lost to the fan baseline) — panel
   // explores the properly mild constants
-  { variant: 'rate*BF .97 shrink3', options: { opponentAlpha: 0, workloadShrinkStarts: 3 } },
-  { variant: 'rate*BF .97 shrink1', options: { opponentAlpha: 0, workloadShrinkStarts: 1 } },
-  { variant: 'rate*BF .97 s1 + opp dmp', options: { opponentAlpha: 0.5, workloadShrinkStarts: 1 } },
-  { variant: 'direct .97 shrink3', options: { opponentAlpha: 0, workloadShrinkStarts: 3, directK: true } },
-  { variant: 'direct .98 shrink3', options: { opponentAlpha: 0, decay: 0.98, workloadShrinkStarts: 3, directK: true } },
-  { variant: 'rate*BF .97 s3 + opp dmp', options: { opponentAlpha: 0.5, workloadShrinkStarts: 3 } },
-  { variant: 'direct .97 s3 + opp dmp', options: { opponentAlpha: 0.5, workloadShrinkStarts: 3, directK: true } },
+  { variant: 'rate*BF .97 shrink3', options: { kBiasWeight: 0, opponentAlpha: 0, workloadShrinkStarts: 3 } },
+  { variant: 'rate*BF .97 shrink1', options: { kBiasWeight: 0, opponentAlpha: 0, workloadShrinkStarts: 1 } },
+  { variant: 'rate*BF .97 s1 + opp dmp', options: { kBiasWeight: 0, opponentAlpha: 0.5, workloadShrinkStarts: 1 } },
+  { variant: 'direct .97 shrink3', options: { kBiasWeight: 0, opponentAlpha: 0, workloadShrinkStarts: 3, directK: true } },
+  { variant: 'direct .98 shrink3', options: { kBiasWeight: 0, opponentAlpha: 0, decay: 0.98, workloadShrinkStarts: 3, directK: true } },
+  { variant: 'rate*BF .97 s3 + opp dmp', options: { kBiasWeight: 0, opponentAlpha: 0.5, workloadShrinkStarts: 3 } },
+  { variant: 'direct .97 s3 + opp dmp', options: { kBiasWeight: 0, opponentAlpha: 0.5, workloadShrinkStarts: 3, directK: true } },
+  // Walk-forward residual-mean bias correction on the default (mean projected
+  // K ran ~0.2 above actual): weight grid, 0 = off
+  { variant: 'default + bias .5', options: { kBiasWeight: 0.5 } },
+  { variant: 'DEFAULT: s1 + opp + bias 1', options: { kBiasWeight: 1 } },
 ];
 
 async function main() {
@@ -74,8 +78,8 @@ async function main() {
     '- MAE in strikeouts. "Fan baseline" = the pitcher\'s own season-to-date average;',
     '  the model must beat it out of sample to claim industry standard.',
     '',
-    '| Variant | K MAE | K RMSE | Fan MAE | League MAE | IP MAE | Prop Brier | Dispersion |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| Variant | K MAE | K RMSE | Fan MAE | League MAE | IP MAE | Prop Brier | Mean proj K | Dispersion |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...results.map(r => [
       `| ${r.variant}`,
       r.kMetrics.mae.toFixed(3),
@@ -84,10 +88,11 @@ async function main() {
       r.kMetrics.leagueMae.toFixed(3),
       r.outsMae.toFixed(3),
       r.propBrier.toFixed(4),
+      r.kMetrics.meanProjected.toFixed(2),
       `${r.kMetrics.dispersionRatio.toFixed(2)} |`,
     ].join(' | ')),
     '',
-    `Mean actual K/start ${results[0].kMetrics.meanActual.toFixed(2)}; mean projected ${results[0].kMetrics.meanProjected.toFixed(2)}.`,
+    `Mean actual K/start ${results[0].kMetrics.meanActual.toFixed(2)} (compare each variant's mean projected K above).`,
     'Dispersion ratio is Var/Mean of actual strikeouts: 1.0 means the Poisson prop',
     'assumption is sound; materially above 1 means over-dispersion (props would need',
     'a negative binomial).',
@@ -112,8 +117,8 @@ async function main() {
   await writeFile(path.join(outDir, `pitcher-backtest-${today}.json`), JSON.stringify(results, null, 1), 'utf8');
 
   console.log('');
-  console.log('Variant                     | K MAE  | Fan MAE | League MAE | Prop Brier');
-  console.log('----------------------------|--------|---------|------------|-----------');
+  console.log('Variant                     | K MAE  | Fan MAE | League MAE | Prop Brier | Mean K');
+  console.log('----------------------------|--------|---------|------------|------------|-------');
   for (const r of results) {
     console.log([
       r.variant.padEnd(27),
@@ -121,6 +126,7 @@ async function main() {
       r.kMetrics.naiveMae.toFixed(3).padStart(7),
       r.kMetrics.leagueMae.toFixed(3).padStart(10),
       r.propBrier.toFixed(4).padStart(10),
+      r.kMetrics.meanProjected.toFixed(2).padStart(6),
     ].join(' | '));
   }
   console.log('');

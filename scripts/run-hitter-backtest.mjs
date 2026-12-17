@@ -10,12 +10,22 @@ import process from 'node:process';
 import { createSupabaseFromEnv, fetchAllRows } from './lib/common.mjs';
 import { runHitterBacktest } from '../dist/projections.mjs';
 
+// Every variant pins the count-model knobs explicitly so the panel stays
+// comparable as DEFAULT_HITTER_OPTIONS moves with adopted winners.
+const POISSON = { binomialWeight: 0, tbCompound: false };
 const VARIANTS = [
-  { variant: 'base (no platoon)', options: { usePlatoon: false } },
-  { variant: 'platoon shrink120', options: { usePlatoon: true, platoonShrinkPA: 120 } },
-  { variant: 'platoon shrink60', options: { usePlatoon: true, platoonShrinkPA: 60 } },
-  { variant: 'base decay .99', options: { usePlatoon: false, decay: 0.99 } },
-  { variant: 'platoon120 decay .99', options: { usePlatoon: true, platoonShrinkPA: 120, decay: 0.99 } },
+  { variant: 'base (no platoon)', options: { usePlatoon: false, ...POISSON } },
+  { variant: 'platoon shrink120', options: { usePlatoon: true, platoonShrinkPA: 120, ...POISSON } },
+  { variant: 'platoon shrink60', options: { usePlatoon: true, platoonShrinkPA: 60, ...POISSON } },
+  // Count-model grid for prop probabilities: 0 = pure Poisson, 1 = pure
+  // binomial(PA, rate); dispersion-matching (Var/Mean 0.91) predicts ~0.375.
+  { variant: 'platoon120 binom .25', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 0.25, tbCompound: false } },
+  { variant: 'platoon120 binom .375', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 0.375, tbCompound: false } },
+  { variant: 'platoon120 binom .5', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 0.5, tbCompound: false } },
+  { variant: 'platoon120 binom 1.0', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 1, tbCompound: false } },
+  // Compound TB O1.5 (hit-count model + singles-per-hit), alone and combined
+  { variant: 'platoon120 tbCompound', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 0, tbCompound: true } },
+  { variant: 'DEFAULT: binom .375 tbC', options: { usePlatoon: true, platoonShrinkPA: 120, binomialWeight: 0.375, tbCompound: true } },
 ];
 
 async function main() {
@@ -32,6 +42,7 @@ async function main() {
     teamId: r.team_id,
     pa: r.pa ?? 0,
     hits: r.h ?? 0,
+    singles: Math.max(0, (r.h ?? 0) - (r.doubles ?? 0) - (r.triples ?? 0) - (r.hr ?? 0)),
     totalBases: (r.h ?? 0) + (r.doubles ?? 0) + 2 * (r.triples ?? 0) + 3 * (r.hr ?? 0),
     homeRuns: r.hr ?? 0,
   }));
@@ -64,7 +75,7 @@ async function main() {
     '',
     `- Date: ${today}`,
     `- Graded ${results[0].counts.graded} hitter-games (warm-up excluded ${results[0].counts.skippedWarmup});`,
-    `  opposing-starter hand known for ${results[0].counts.platoonKnown} of them.`,
+    `  opposing-starter hand known for ${Math.max(...results.map(r => r.counts.platoonKnown))} of them.`,
     '- Fan baseline = the hitter\'s own season-to-date per-game averages.',
     '',
     '| Variant | Hits MAE | Fan | League | TB MAE | Fan | HR MAE | Fan | Prop Brier |',
@@ -79,17 +90,31 @@ async function main() {
     '',
     `Hits dispersion ratio (Var/Mean): ${results[0].hitsDispersionRatio.toFixed(2)} — 1.0 is Poisson-consistent.`,
     '',
-    '## Prop calibration (best variant by hits MAE)',
+    '## Prop Brier by prop type',
+    '',
+    '| Variant | Hits O0.5 | Hits O1.5 | TB O1.5 | HR |',
+    '| --- | --- | --- | --- | --- |',
+    ...results.map(r => `| ${r.variant} | ${r.propBrierByType.hits_0_5.toFixed(4)} | ${r.propBrierByType.hits_1_5.toFixed(4)} | ${r.propBrierByType.totalBases_1_5.toFixed(4)} | ${r.propBrierByType.homeRun.toFixed(4)} |`),
     '',
   ];
-  const best = results.reduce((a, b) => (b.hits.mae < a.hits.mae ? b : a));
-  lines.push(`Variant: **${best.variant}**`, '');
-  lines.push('| Forecast bin | n | Avg forecast | Observed | Gap |');
-  lines.push('| --- | --- | --- | --- | --- |');
-  for (const bin of best.propCalibration) {
-    lines.push(`| ${(bin.range[0] * 100).toFixed(0)}%–${(bin.range[1] * 100).toFixed(0)}% | ${bin.count} | ${(bin.avgForecast * 100).toFixed(1)}% | ${(bin.observedRate * 100).toFixed(1)}% | ${(bin.gap * 100).toFixed(1)}% |`);
+  const calibrationTable = (result) => {
+    lines.push(`Variant: **${result.variant}** (prop Brier ${result.propBrier.toFixed(4)})`, '');
+    lines.push('| Forecast bin | n | Avg forecast | Observed | Gap |');
+    lines.push('| --- | --- | --- | --- | --- |');
+    for (const bin of result.propCalibration) {
+      lines.push(`| ${(bin.range[0] * 100).toFixed(0)}%–${(bin.range[1] * 100).toFixed(0)}% | ${bin.count} | ${(bin.avgForecast * 100).toFixed(1)}% | ${(bin.observedRate * 100).toFixed(1)}% | ${(bin.gap * 100).toFixed(1)}% |`);
+    }
+    lines.push('');
+  };
+  lines.push('## Prop calibration (pure Poisson baseline)', '');
+  const poisson = results.find(r => (r.options.binomialWeight ?? 0) === 0 && !r.options.tbCompound) ?? results[0];
+  calibrationTable(poisson);
+  const countModels = results.filter(r => (r.options.binomialWeight ?? 0) > 0 || r.options.tbCompound);
+  if (countModels.length) {
+    const bestCount = countModels.reduce((a, b) => (b.propBrier < a.propBrier ? b : a));
+    lines.push(`## Prop calibration (best count model: binomialWeight ${bestCount.options.binomialWeight}, tbCompound ${bestCount.options.tbCompound})`, '');
+    calibrationTable(bestCount);
   }
-  lines.push('');
 
   const outDir = path.resolve('qa/projections');
   await mkdir(outDir, { recursive: true });

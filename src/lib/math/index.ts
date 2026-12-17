@@ -11,6 +11,8 @@ export {
   // Poisson
   poissonPMF, poissonCDF, poissonMean, poissonVariance,
   poissonMatchGrid, poissonOverUnder,
+  // Binomial
+  binomialPMF, binomialAtLeast, binomialAtLeastFractionalN,
   // Beta
   lnBeta, betaPDF, betaCDF, betaMean, betaVariance, betaMode,
   betaCredibleInterval, betaQuantile,

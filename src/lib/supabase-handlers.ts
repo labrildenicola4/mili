@@ -2149,6 +2149,7 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
         const appearances = (logsResult.data as any[]).map(r => ({
           batterId: r.batter_id, gamePk: r.game_pk, date: r.game_date,
           teamId: r.team_id, pa: r.pa ?? 0, hits: r.h ?? 0,
+          singles: Math.max(0, (r.h ?? 0) - (r.doubles ?? 0) - (r.triples ?? 0) - (r.hr ?? 0)),
           totalBases: (r.h ?? 0) + (r.doubles ?? 0) + 2 * (r.triples ?? 0) + 3 * (r.hr ?? 0),
           homeRuns: r.hr ?? 0,
         }));

@@ -101,6 +101,7 @@ function hitterGames(batterId, count, { hits = 1, tb = 2, hr = 0, pa = 4, teamId
     teamId,
     pa,
     hits,
+    singles: Math.max(0, hits - hr),
     totalBases: tb,
     homeRuns: hr,
   }));
@@ -132,6 +133,7 @@ test('hitter: platoon split shifts the projection by opposing hand', () => {
       date: `2026-${String(4 + Math.floor(i / 28)).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
       teamId: 5, pa: 4,
       hits: vsLeft ? 3 : 0,
+      singles: vsLeft ? 2 : 0,
       totalBases: vsLeft ? 5 : 0,
       homeRuns: vsLeft ? 1 : 0,
     });
@@ -169,7 +171,33 @@ test('hitter: over-probabilities are internally consistent', () => {
   const projection = tracker.project(1, null);
   assert.ok(projection.overProbabilities.hits_1_5 < projection.overProbabilities.hits_0_5);
   assert.ok(projection.overProbabilities.homeRun < projection.overProbabilities.hits_0_5);
+  // Compound TB: 2+ total bases requires at least one hit
+  assert.ok(projection.overProbabilities.totalBases_1_5 <= projection.overProbabilities.hits_0_5);
+  for (const p of Object.values(projection.overProbabilities)) {
+    assert.ok(p >= 0 && p <= 1, `probability out of range: ${p}`);
+  }
 });
+
+test('hitter: count-model mixture orders Poisson < blend < binomial on P(hit)', () => {
+  const appearances = [...hitterLeagueFiller(), ...hitterGames(1, 30, { hits: 1.4, tb: 2.4 })];
+  const at = (binomialWeight) => {
+    const tracker = new HitterProjectionTracker(appearances, [], new Map(), { binomialWeight });
+    tracker.advanceTo('2026-09-01');
+    return tracker.project(1, null).overProbabilities.hits_0_5;
+  };
+  const poisson = at(0);
+  const blend = at(0.375);
+  const binomial = at(1);
+  // Binomial puts less mass at zero than Poisson at the same mean, so
+  // P(>=1 hit) rises monotonically with the binomial weight
+  assert.ok(poisson < blend && blend < binomial,
+    `expected monotone in weight: ${poisson} < ${blend} < ${binomial}`);
+  approx(blend, poisson + 0.375 * (binomial - poisson));
+});
+
+function approx(actual, expected, tolerance = 1e-9) {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `expected ${expected}, got ${actual}`);
+}
 
 test('hitter: prefix invariance (projection uses only prior games)', () => {
   const appearances = [...hitterLeagueFiller(), ...hitterGames(1, 30)];

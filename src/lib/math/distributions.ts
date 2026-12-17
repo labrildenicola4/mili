@@ -131,6 +131,51 @@ export function poissonCDF(k: number, lambda: number): number {
 export function poissonMean(lambda: number): number { return lambda; }
 export function poissonVariance(lambda: number): number { return lambda; }
 
+// ============================================================
+// Binomial Distribution
+// ============================================================
+
+/**
+ * Binomial PMF: P(X = k) over n Bernoulli(p) trials.
+ * Used for: per-PA hitter props, where the trial count is small and bounded
+ * (a hitter cannot record more hits than plate appearances — Poisson can).
+ */
+export function binomialPMF(k: number, n: number, p: number): number {
+  if (k < 0 || k > n || !Number.isInteger(k) || !Number.isInteger(n)) return 0;
+  if (p <= 0) return k === 0 ? 1 : 0;
+  if (p >= 1) return k === n ? 1 : 0;
+  const lnChoose = lnGamma(n + 1) - lnGamma(k + 1) - lnGamma(n - k + 1);
+  return Math.exp(lnChoose + k * Math.log(p) + (n - k) * Math.log(1 - p));
+}
+
+/** Binomial tail: P(X >= k) over n Bernoulli(p) trials */
+export function binomialAtLeast(k: number, n: number, p: number): number {
+  if (k <= 0) return 1;
+  if (k > n) return 0;
+  // Sum the complement side, whichever is shorter
+  if (k <= n / 2) {
+    let below = 0;
+    for (let i = 0; i < k; i++) below += binomialPMF(i, n, p);
+    return Math.max(0, 1 - below);
+  }
+  let tail = 0;
+  for (let i = k; i <= n; i++) tail += binomialPMF(i, n, p);
+  return Math.min(tail, 1);
+}
+
+/**
+ * Binomial tail with a fractional trial count: interpolates between
+ * floor(n) and ceil(n) trials so the implied mean stays exactly n * p.
+ * Expected PA per game is fractional (e.g. 4.3) — this keeps the prop
+ * probability consistent with the projected count.
+ */
+export function binomialAtLeastFractionalN(k: number, n: number, p: number): number {
+  const lo = Math.floor(n);
+  const frac = n - lo;
+  if (frac === 0) return binomialAtLeast(k, lo, p);
+  return (1 - frac) * binomialAtLeast(k, lo, p) + frac * binomialAtLeast(k, lo + 1, p);
+}
+
 /**
  * Simulate a Poisson match between two teams
  * Returns probability grid: P(homeGoals=i, awayGoals=j) for i,j in [0, maxGoals]
