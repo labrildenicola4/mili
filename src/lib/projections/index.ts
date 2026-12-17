@@ -2,7 +2,7 @@
 // v1: MLB starting pitchers (strikeouts, innings) from mili_mlb_pitcher_gamelogs.
 
 export {
-  PitcherProjectionTracker, runPitcherBacktest, DEFAULT_PITCHER_OPTIONS,
+  PitcherProjectionTracker, runPitcherBacktest, DEFAULT_PITCHER_OPTIONS, inGradeWindow, type GradeWindow,
   type PitcherAppearance, type ProbableStart,
   type PitcherProjection, type PitcherProjectionOptions, type PitcherBacktestResult,
 } from './pitcher';

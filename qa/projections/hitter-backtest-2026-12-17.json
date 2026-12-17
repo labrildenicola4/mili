@@ -1,0 +1,1663 @@
+{
+ "results": [
+  {
+   "variant": "base (no platoon)",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": false,
+    "binomialWeight": 0,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 0
+   },
+   "hits": {
+    "mae": 0.6828973208539524,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3115251573629367,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.20684655197798885,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.1790835426959976,
+   "propBrierByType": {
+    "hits_0_5": 0.23907738299183656,
+    "hits_1_5": 0.15797546189377035,
+    "totalBases_1_5": 0.22284104487215037,
+    "homeRun": 0.09644028102624846
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 37640,
+     "avgForecast": 0.07983455461008179,
+     "observedRate": 0.07537194473963868,
+     "gap": 0.004462609870443113
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 84708,
+     "avgForecast": 0.14572410472302835,
+     "observedRate": 0.1406006516503754,
+     "gap": 0.005123453072652939
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 60687,
+     "avgForecast": 0.243537846061429,
+     "observedRate": 0.23708537248504621,
+     "gap": 0.006452473576382789
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31951,
+     "avgForecast": 0.3522907386238815,
+     "observedRate": 0.2927920878845732,
+     "gap": 0.05949865073930827
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 47066,
+     "avgForecast": 0.45335266478938546,
+     "observedRate": 0.39518973356563125,
+     "gap": 0.05816293122375421
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 56110,
+     "avgForecast": 0.5513962040072862,
+     "observedRate": 0.5425592585991802,
+     "gap": 0.008836945408105978
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 27638,
+     "avgForecast": 0.6268875956203527,
+     "observedRate": 0.6507344959837904,
+     "gap": 0.02384690036343773
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 36,
+     "avgForecast": 0.7038747166684265,
+     "observedRate": 0.6666666666666666,
+     "gap": 0.03720805000175986
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon shrink120",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.1792413459400352,
+   "propBrierByType": {
+    "hits_0_5": 0.23914802374178146,
+    "hits_1_5": 0.15802666295784393,
+    "totalBases_1_5": 0.22321725370444992,
+    "homeRun": 0.09657344335605868
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39687,
+     "avgForecast": 0.07555230730936574,
+     "observedRate": 0.07735530526368836,
+     "gap": 0.0018029979543226216
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 82983,
+     "avgForecast": 0.14688531614599346,
+     "observedRate": 0.1418965330248364,
+     "gap": 0.004988783121157053
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 61233,
+     "avgForecast": 0.24382928148575825,
+     "observedRate": 0.2364574657455947,
+     "gap": 0.007371815740163545
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31955,
+     "avgForecast": 0.351001128153579,
+     "observedRate": 0.29820059458613674,
+     "gap": 0.05280053356744224
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 46190,
+     "avgForecast": 0.4523183373376482,
+     "observedRate": 0.3979216280580212,
+     "gap": 0.054396709279626976
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 55928,
+     "avgForecast": 0.5516674759617226,
+     "observedRate": 0.5423043913603204,
+     "gap": 0.009363084601402227
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 27604,
+     "avgForecast": 0.6302301253446568,
+     "observedRate": 0.6449065352847413,
+     "gap": 0.014676409940084456
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 256,
+     "avgForecast": 0.7092398036182163,
+     "observedRate": 0.69140625,
+     "gap": 0.017833553618216258
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon shrink60",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 60,
+    "usePlatoon": true,
+    "binomialWeight": 0,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.6850592469575825,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3094629475327335,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.20561847499172847,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.17947990327170973,
+   "propBrierByType": {
+    "hits_0_5": 0.23933237230435975,
+    "hits_1_5": 0.1581561283543935,
+    "totalBases_1_5": 0.2236860013054692,
+    "homeRun": 0.09674511112261489
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 40840,
+     "avgForecast": 0.07303150964812934,
+     "observedRate": 0.07852595494613124,
+     "gap": 0.0054944452980019015
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 82107,
+     "avgForecast": 0.14729550497279625,
+     "observedRate": 0.14333735247908216,
+     "gap": 0.00395815249371409
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 61556,
+     "avgForecast": 0.24395094178902002,
+     "observedRate": 0.23598024562999545,
+     "gap": 0.00797069615902457
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 32060,
+     "avgForecast": 0.3510679252118912,
+     "observedRate": 0.30190268247036806,
+     "gap": 0.04916524274152312
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 45614,
+     "avgForecast": 0.4519540081445593,
+     "observedRate": 0.4000745385188758,
+     "gap": 0.051879469625683516
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 55152,
+     "avgForecast": 0.5515840157641799,
+     "observedRate": 0.5419023788801857,
+     "gap": 0.00968163688399426
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 28008,
+     "avgForecast": 0.6315930475017675,
+     "observedRate": 0.6384247357897743,
+     "gap": 0.006831688288006843
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 499,
+     "avgForecast": 0.7150173865395268,
+     "observedRate": 0.6893787575150301,
+     "gap": 0.025638629024496762
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon120 binom .25",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0.25,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.17919015539701397,
+   "propBrierByType": {
+    "hits_0_5": 0.23896216244113166,
+    "hits_1_5": 0.15800439707761602,
+    "totalBases_1_5": 0.22321725370444992,
+    "homeRun": 0.09657680836486328
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39762,
+     "avgForecast": 0.07566714533301933,
+     "observedRate": 0.07748604194960013,
+     "gap": 0.0018188966165808007
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 84379,
+     "avgForecast": 0.14662692904677557,
+     "observedRate": 0.14271323433555744,
+     "gap": 0.003913694711218135
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 59692,
+     "avgForecast": 0.24392446020619007,
+     "observedRate": 0.2376867921999598,
+     "gap": 0.006237668006230268
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31857,
+     "avgForecast": 0.3508335085821041,
+     "observedRate": 0.29764259032551715,
+     "gap": 0.05319091825658695
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 43755,
+     "avgForecast": 0.451806680248744,
+     "observedRate": 0.3926408410467375,
+     "gap": 0.059165839202006465
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 52683,
+     "avgForecast": 0.5522728502747283,
+     "observedRate": 0.5311770400318888,
+     "gap": 0.021095810242839463
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 33103,
+     "avgForecast": 0.6344095678565839,
+     "observedRate": 0.6393982418511918,
+     "gap": 0.004988673994607895
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 605,
+     "avgForecast": 0.7132325773230139,
+     "observedRate": 0.6925619834710743,
+     "gap": 0.02067059385193959
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon120 binom .375",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0.375,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.1791868724828661,
+   "propBrierByType": {
+    "hits_0_5": 0.23895317044754463,
+    "hits_1_5": 0.1579983605525203,
+    "totalBases_1_5": 0.22321725370444992,
+    "homeRun": 0.09657870522694954
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39833,
+     "avgForecast": 0.07572818436599195,
+     "observedRate": 0.07769939497401653,
+     "gap": 0.001971210608024576
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 84992,
+     "avgForecast": 0.14647720876188974,
+     "observedRate": 0.14303699171686746,
+     "gap": 0.003440217045022287
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 58963,
+     "avgForecast": 0.2439507689332196,
+     "observedRate": 0.23820022726116377,
+     "gap": 0.0057505416720558256
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31837,
+     "avgForecast": 0.35075073751148655,
+     "observedRate": 0.2974212394383893,
+     "gap": 0.05332949807309728
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 42654,
+     "avgForecast": 0.4515094315986741,
+     "observedRate": 0.3905612603741736,
+     "gap": 0.060948171224500525
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 50923,
+     "avgForecast": 0.5524415675954667,
+     "observedRate": 0.525145808377354,
+     "gap": 0.02729575921811267
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 35760,
+     "avgForecast": 0.6364624787873243,
+     "observedRate": 0.6366331096196868,
+     "gap": 0.00017063083236246168
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 874,
+     "avgForecast": 0.7148002312651046,
+     "observedRate": 0.6967963386727689,
+     "gap": 0.018003892592335702
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon120 binom .5",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0.5,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.17919846447361798,
+   "propBrierByType": {
+    "hits_0_5": 0.23900013755846336,
+    "hits_1_5": 0.15799572163743755,
+    "totalBases_1_5": 0.22321725370444992,
+    "homeRun": 0.09658074499416135
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39959,
+     "avgForecast": 0.07580867267171326,
+     "observedRate": 0.07797992942766335,
+     "gap": 0.0021712567559500906
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 85578,
+     "avgForecast": 0.14637238563984298,
+     "observedRate": 0.1434597676973054,
+     "gap": 0.002912617942537582
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 58208,
+     "avgForecast": 0.24401667935735802,
+     "observedRate": 0.23874725123694338,
+     "gap": 0.005269428120414643
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31839,
+     "avgForecast": 0.35070189064257934,
+     "observedRate": 0.2971512924400892,
+     "gap": 0.05355059820249014
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 41647,
+     "avgForecast": 0.4512473552899852,
+     "observedRate": 0.38792710159195143,
+     "gap": 0.06332025369803379
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 49019,
+     "avgForecast": 0.5524979731329087,
+     "observedRate": 0.5199412472714662,
+     "gap": 0.03255672586144254
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 38333,
+     "avgForecast": 0.6383964267929622,
+     "observedRate": 0.6336576839798607,
+     "gap": 0.004738742813101493
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 1253,
+     "avgForecast": 0.7158896586099132,
+     "observedRate": 0.684756584197925,
+     "gap": 0.031133074411988204
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon120 binom 1.0",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 1,
+    "tbCompound": false,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.1793935814857435,
+   "propBrierByType": {
+    "hits_0_5": 0.23974759704708482,
+    "hits_1_5": 0.15801914207721163,
+    "totalBases_1_5": 0.22321725370444992,
+    "homeRun": 0.09659033311424181
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 40733,
+     "avgForecast": 0.07611417584057667,
+     "observedRate": 0.07836398006530332,
+     "gap": 0.002249804224726648
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 87344,
+     "avgForecast": 0.14589428423414044,
+     "observedRate": 0.1459516394944129,
+     "gap": 0.000057355260272451414
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 55541,
+     "avgForecast": 0.24425822361003996,
+     "observedRate": 0.23978682414792676,
+     "gap": 0.004471399462113196
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 31860,
+     "avgForecast": 0.35063701094162825,
+     "observedRate": 0.2967357187696171,
+     "gap": 0.05390129217201117
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 38357,
+     "avgForecast": 0.4500774023711597,
+     "observedRate": 0.3818077534739422,
+     "gap": 0.06826964889721748
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 41497,
+     "avgForecast": 0.552177615394089,
+     "observedRate": 0.4954816010795961,
+     "gap": 0.05669601431449295
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 45815,
+     "avgForecast": 0.6450240876539808,
+     "observedRate": 0.6221543162719634,
+     "gap": 0.0228697713820174
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 4689,
+     "avgForecast": 0.7188938026037062,
+     "observedRate": 0.6653870761356366,
+     "gap": 0.05350672646806953
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "platoon120 tbCompound",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0,
+    "tbCompound": true,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.17787845653615555,
+   "propBrierByType": {
+    "hits_0_5": 0.23914802374178146,
+    "hits_1_5": 0.15802666295784393,
+    "totalBases_1_5": 0.21776569608891744,
+    "homeRun": 0.09657344335605868
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39687,
+     "avgForecast": 0.07555230730936574,
+     "observedRate": 0.07735530526368836,
+     "gap": 0.0018029979543226216
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 82861,
+     "avgForecast": 0.14685348360260658,
+     "observedRate": 0.14176753840769482,
+     "gap": 0.005085945194911762
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 73657,
+     "avgForecast": 0.24769025669948813,
+     "observedRate": 0.2421901516488589,
+     "gap": 0.005500105050629228
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 54383,
+     "avgForecast": 0.34741845680875194,
+     "observedRate": 0.35334571465347625,
+     "gap": 0.00592725784472431
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 23003,
+     "avgForecast": 0.44749952666802656,
+     "observedRate": 0.4412467938964483,
+     "gap": 0.006252732771578284
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 45361,
+     "avgForecast": 0.5556985122728051,
+     "observedRate": 0.572143471263861,
+     "gap": 0.016444958991055914
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 26629,
+     "avgForecast": 0.6304580091069545,
+     "observedRate": 0.6530474294941605,
+     "gap": 0.022589420387206016
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 255,
+     "avgForecast": 0.7092373196613388,
+     "observedRate": 0.6941176470588235,
+     "gap": 0.015119672602515344
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  },
+  {
+   "variant": "DEFAULT: binom .375 tbC",
+   "options": {
+    "decay": 0.99,
+    "hitShrinkPA": 200,
+    "tbShrinkPA": 200,
+    "hrShrinkPA": 170,
+    "paShrinkGames": 5,
+    "platoonShrinkPA": 120,
+    "usePlatoon": true,
+    "binomialWeight": 0.375,
+    "tbCompound": true,
+    "minPriorGames": 15,
+    "minLeaguePA": 5000
+   },
+   "counts": {
+    "appearances": 99688,
+    "graded": 86459,
+    "skippedWarmup": 9827,
+    "platoonKnown": 48246
+   },
+   "hits": {
+    "mae": 0.684188611602422,
+    "naiveMae": 0.6869010103839908,
+    "leagueMae": 0.6997919686265454
+   },
+   "totalBases": {
+    "mae": 1.3097416668428201,
+    "naiveMae": 1.3149062100543583,
+    "leagueMae": 1.330652762712392
+   },
+   "homeRuns": {
+    "mae": 0.206056894470475,
+    "naiveMae": 0.2048975268464341,
+    "leagueMae": 0.20717191759488066
+   },
+   "propBrier": 0.177822091594639,
+   "propBrierByType": {
+    "hits_0_5": 0.23895317044754463,
+    "hits_1_5": 0.1579983605525203,
+    "totalBases_1_5": 0.21775813015153722,
+    "homeRun": 0.09657870522694954
+   },
+   "propCalibration": [
+    {
+     "range": [
+      0,
+      0.1
+     ],
+     "count": 39833,
+     "avgForecast": 0.07572818436599195,
+     "observedRate": 0.07769939497401653,
+     "gap": 0.001971210608024576
+    },
+    {
+     "range": [
+      0.1,
+      0.2
+     ],
+     "count": 84882,
+     "avgForecast": 0.14644961832547793,
+     "observedRate": 0.14291604816097642,
+     "gap": 0.0035335701645015094
+    },
+    {
+     "range": [
+      0.2,
+      0.30000000000000004
+     ],
+     "count": 70466,
+     "avgForecast": 0.24762245582711925,
+     "observedRate": 0.2432946385490875,
+     "gap": 0.004327817278031748
+    },
+    {
+     "range": [
+      0.30000000000000004,
+      0.4
+     ],
+     "count": 53171,
+     "avgForecast": 0.3481009517761953,
+     "observedRate": 0.3500404355757838,
+     "gap": 0.0019394837995884706
+    },
+    {
+     "range": [
+      0.4,
+      0.5
+     ],
+     "count": 21457,
+     "avgForecast": 0.4438510791758901,
+     "observedRate": 0.4301160460455795,
+     "gap": 0.013735033130310603
+    },
+    {
+     "range": [
+      0.5,
+      0.6000000000000001
+     ],
+     "count": 40369,
+     "avgForecast": 0.5571607325471526,
+     "observedRate": 0.5540885332804875,
+     "gap": 0.003072199266665132
+    },
+    {
+     "range": [
+      0.6000000000000001,
+      0.7000000000000001
+     ],
+     "count": 34785,
+     "avgForecast": 0.6368116195466393,
+     "observedRate": 0.6426333189593215,
+     "gap": 0.00582169941268218
+    },
+    {
+     "range": [
+      0.7000000000000001,
+      0.8
+     ],
+     "count": 873,
+     "avgForecast": 0.7148058750436188,
+     "observedRate": 0.697594501718213,
+     "gap": 0.017211373325405788
+    }
+   ],
+   "hitsDispersionRatio": 0.9131724438008196
+  }
+ ],
+ "holdout": [
+  {
+   "variant": "platoon shrink120",
+   "tunedOn": {
+    "variant": "platoon shrink120",
+    "options": {
+     "decay": 0.99,
+     "hitShrinkPA": 200,
+     "tbShrinkPA": 200,
+     "hrShrinkPA": 170,
+     "paShrinkGames": 5,
+     "platoonShrinkPA": 120,
+     "usePlatoon": true,
+     "binomialWeight": 0,
+     "tbCompound": false,
+     "minPriorGames": 15,
+     "minLeaguePA": 5000
+    },
+    "counts": {
+     "appearances": 99688,
+     "graded": 73827,
+     "skippedWarmup": 9561,
+     "platoonKnown": 35614
+    },
+    "hits": {
+     "mae": 0.6843096461375844,
+     "naiveMae": 0.6873648462531416,
+     "leagueMae": 0.6997108199939297
+    },
+    "totalBases": {
+     "mae": 1.3138672955443602,
+     "naiveMae": 1.3191752026006867,
+     "leagueMae": 1.3332358335999606
+    },
+    "homeRuns": {
+     "mae": 0.20712301899485533,
+     "naiveMae": 0.20589191750609087,
+     "leagueMae": 0.20785481095340094
+    },
+    "propBrier": 0.17974362229622604,
+    "propBrierByType": {
+     "hits_0_5": 0.23904670519098087,
+     "hits_1_5": 0.15885081971254952,
+     "totalBases_1_5": 0.22394391904775154,
+     "homeRun": 0.09713304523361115
+    },
+    "propCalibration": [
+     {
+      "range": [
+       0,
+       0.1
+      ],
+      "count": 33464,
+      "avgForecast": 0.07621115569503864,
+      "observedRate": 0.07781496533588333,
+      "gap": 0.0016038096408446945
+     },
+     {
+      "range": [
+       0.1,
+       0.2
+      ],
+      "count": 70661,
+      "avgForecast": 0.14674187773012112,
+      "observedRate": 0.14253973195963826,
+      "gap": 0.004202145770482862
+     },
+     {
+      "range": [
+       0.2,
+       0.30000000000000004
+      ],
+      "count": 52499,
+      "avgForecast": 0.2435538166222245,
+      "observedRate": 0.23716642221756604,
+      "gap": 0.006387394404658464
+     },
+     {
+      "range": [
+       0.30000000000000004,
+       0.4
+      ],
+      "count": 27195,
+      "avgForecast": 0.3514077853780095,
+      "observedRate": 0.2990990990990991,
+      "gap": 0.05230868627891039
+     },
+     {
+      "range": [
+       0.4,
+       0.5
+      ],
+      "count": 39458,
+      "avgForecast": 0.4522965192815484,
+      "observedRate": 0.39799280247351615,
+      "gap": 0.054303716808032254
+     },
+     {
+      "range": [
+       0.5,
+       0.6000000000000001
+      ],
+      "count": 48142,
+      "avgForecast": 0.5520836968987096,
+      "observedRate": 0.5438079016243612,
+      "gap": 0.008275795274348408
+     },
+     {
+      "range": [
+       0.6000000000000001,
+       0.7000000000000001
+      ],
+      "count": 23679,
+      "avgForecast": 0.6296612875235766,
+      "observedRate": 0.6459309937075045,
+      "gap": 0.016269706183927868
+     },
+     {
+      "range": [
+       0.7000000000000001,
+       0.8
+      ],
+      "count": 210,
+      "avgForecast": 0.7084561096534859,
+      "observedRate": 0.6857142857142857,
+      "gap": 0.022741823939200212
+     }
+    ],
+    "hitsDispersionRatio": 0.910551351155505
+   },
+   "holdout": {
+    "variant": "platoon shrink120",
+    "options": {
+     "decay": 0.99,
+     "hitShrinkPA": 200,
+     "tbShrinkPA": 200,
+     "hrShrinkPA": 170,
+     "paShrinkGames": 5,
+     "platoonShrinkPA": 120,
+     "usePlatoon": true,
+     "binomialWeight": 0,
+     "tbCompound": false,
+     "minPriorGames": 15,
+     "minLeaguePA": 5000
+    },
+    "counts": {
+     "appearances": 99688,
+     "graded": 12632,
+     "skippedWarmup": 266,
+     "platoonKnown": 12632
+    },
+    "hits": {
+     "mae": 0.6834812321986984,
+     "naiveMae": 0.6841901482313939,
+     "leagueMae": 0.7002662371587638
+    },
+    "totalBases": {
+     "mae": 1.285629666356094,
+     "naiveMae": 1.2899563277936468,
+     "leagueMae": 1.3155561529580833
+    },
+    "homeRuns": {
+     "mae": 0.19982599079240249,
+     "naiveMae": 0.19908586762932434,
+     "leagueMae": 0.20318078650103996
+    },
+    "propBrier": 0.1763058205641256,
+    "propBrierByType": {
+     "hits_0_5": 0.2397401742048857,
+     "hits_1_5": 0.15320992604130812,
+     "totalBases_1_5": 0.2189702997541655,
+     "homeRun": 0.09330288225614189
+    },
+    "propCalibration": [
+     {
+      "range": [
+       0,
+       0.1
+      ],
+      "count": 6223,
+      "avgForecast": 0.0720093694372525,
+      "observedRate": 0.07488349670576892,
+      "gap": 0.0028741272685164215
+     },
+     {
+      "range": [
+       0.1,
+       0.2
+      ],
+      "count": 12322,
+      "avgForecast": 0.14770786945746858,
+      "observedRate": 0.1382080831033923,
+      "gap": 0.009499786354076278
+     },
+     {
+      "range": [
+       0.2,
+       0.30000000000000004
+      ],
+      "count": 8734,
+      "avgForecast": 0.24548506690718175,
+      "observedRate": 0.23219601557133043,
+      "gap": 0.013289051335851315
+     },
+     {
+      "range": [
+       0.30000000000000004,
+       0.4
+      ],
+      "count": 4760,
+      "avgForecast": 0.3486777997463614,
+      "observedRate": 0.2930672268907563,
+      "gap": 0.05561057285560511
+     },
+     {
+      "range": [
+       0.4,
+       0.5
+      ],
+      "count": 6732,
+      "avgForecast": 0.45244621862962786,
+      "observedRate": 0.39750445632798576,
+      "gap": 0.054941762301642105
+     },
+     {
+      "range": [
+       0.5,
+       0.6000000000000001
+      ],
+      "count": 7786,
+      "avgForecast": 0.5490939197905954,
+      "observedRate": 0.5330079630105318,
+      "gap": 0.016085956780063637
+     },
+     {
+      "range": [
+       0.6000000000000001,
+       0.7000000000000001
+      ],
+      "count": 3925,
+      "avgForecast": 0.6336618478326567,
+      "observedRate": 0.6387261146496815,
+      "gap": 0.005064266817024876
+     },
+     {
+      "range": [
+       0.7000000000000001,
+       0.8
+      ],
+      "count": 46,
+      "avgForecast": 0.7128175369354643,
+      "observedRate": 0.717391304347826,
+      "gap": 0.004573767412361707
+     }
+    ],
+    "hitsDispersionRatio": 0.9284128798476741
+   }
+  },
+  {
+   "variant": "DEFAULT: binom .375 tbC",
+   "tunedOn": {
+    "variant": "DEFAULT: binom .375 tbC",
+    "options": {
+     "decay": 0.99,
+     "hitShrinkPA": 200,
+     "tbShrinkPA": 200,
+     "hrShrinkPA": 170,
+     "paShrinkGames": 5,
+     "platoonShrinkPA": 120,
+     "usePlatoon": true,
+     "binomialWeight": 0.375,
+     "tbCompound": true,
+     "minPriorGames": 15,
+     "minLeaguePA": 5000
+    },
+    "counts": {
+     "appearances": 99688,
+     "graded": 73827,
+     "skippedWarmup": 9561,
+     "platoonKnown": 35614
+    },
+    "hits": {
+     "mae": 0.6843096461375844,
+     "naiveMae": 0.6873648462531416,
+     "leagueMae": 0.6997108199939297
+    },
+    "totalBases": {
+     "mae": 1.3138672955443602,
+     "naiveMae": 1.3191752026006867,
+     "leagueMae": 1.3332358335999606
+    },
+    "homeRuns": {
+     "mae": 0.20712301899485533,
+     "naiveMae": 0.20589191750609087,
+     "leagueMae": 0.20785481095340094
+    },
+    "propBrier": 0.17835196512452045,
+    "propBrierByType": {
+     "hits_0_5": 0.2388245195931331,
+     "hits_1_5": 0.15882645801947895,
+     "totalBases_1_5": 0.2186200721718237,
+     "homeRun": 0.09713681071363374
+    },
+    "propCalibration": [
+     {
+      "range": [
+       0,
+       0.1
+      ],
+      "count": 33561,
+      "avgForecast": 0.07637970842952825,
+      "observedRate": 0.07803700724054706,
+      "gap": 0.0016572988110188092
+     },
+     {
+      "range": [
+       0.1,
+       0.2
+      ],
+      "count": 72386,
+      "avgForecast": 0.14638875867424866,
+      "observedRate": 0.1437708949244329,
+      "gap": 0.002617863749815763
+     },
+     {
+      "range": [
+       0.2,
+       0.30000000000000004
+      ],
+      "count": 60178,
+      "avgForecast": 0.24740546842538155,
+      "observedRate": 0.24357738708498122,
+      "gap": 0.00382808134040033
+     },
+     {
+      "range": [
+       0.30000000000000004,
+       0.4
+      ],
+      "count": 46023,
+      "avgForecast": 0.3482959406285562,
+      "observedRate": 0.3516068052930057,
+      "gap": 0.00331086466444952
+     },
+     {
+      "range": [
+       0.4,
+       0.5
+      ],
+      "count": 17639,
+      "avgForecast": 0.4431962335637404,
+      "observedRate": 0.4321106638698339,
+      "gap": 0.011085569693906505
+     },
+     {
+      "range": [
+       0.5,
+       0.6000000000000001
+      ],
+      "count": 34683,
+      "avgForecast": 0.5575832802936236,
+      "observedRate": 0.5549692933137272,
+      "gap": 0.0026139869798963433
+     },
+     {
+      "range": [
+       0.6000000000000001,
+       0.7000000000000001
+      ],
+      "count": 30152,
+      "avgForecast": 0.636243671408651,
+      "observedRate": 0.642610772088087,
+      "gap": 0.006367100679436022
+     },
+     {
+      "range": [
+       0.7000000000000001,
+       0.8
+      ],
+      "count": 686,
+      "avgForecast": 0.7146904051885123,
+      "observedRate": 0.6880466472303207,
+      "gap": 0.026643757958191627
+     }
+    ],
+    "hitsDispersionRatio": 0.910551351155505
+   },
+   "holdout": {
+    "variant": "DEFAULT: binom .375 tbC",
+    "options": {
+     "decay": 0.99,
+     "hitShrinkPA": 200,
+     "tbShrinkPA": 200,
+     "hrShrinkPA": 170,
+     "paShrinkGames": 5,
+     "platoonShrinkPA": 120,
+     "usePlatoon": true,
+     "binomialWeight": 0.375,
+     "tbCompound": true,
+     "minPriorGames": 15,
+     "minLeaguePA": 5000
+    },
+    "counts": {
+     "appearances": 99688,
+     "graded": 12632,
+     "skippedWarmup": 266,
+     "platoonKnown": 12632
+    },
+    "hits": {
+     "mae": 0.6834812321986984,
+     "naiveMae": 0.6841901482313939,
+     "leagueMae": 0.7002662371587638
+    },
+    "totalBases": {
+     "mae": 1.285629666356094,
+     "naiveMae": 1.2899563277936468,
+     "leagueMae": 1.3155561529580833
+    },
+    "homeRuns": {
+     "mae": 0.19982599079240249,
+     "naiveMae": 0.19908586762932434,
+     "leagueMae": 0.20318078650103996
+    },
+    "propBrier": 0.17472527611883168,
+    "propBrierByType": {
+     "hits_0_5": 0.23970506299256517,
+     "hits_1_5": 0.15315859236908935,
+     "totalBases_1_5": 0.21272055941597223,
+     "homeRun": 0.09331688969769947
+    },
+    "propCalibration": [
+     {
+      "range": [
+       0,
+       0.1
+      ],
+      "count": 6272,
+      "avgForecast": 0.07224192813251762,
+      "observedRate": 0.07589285714285714,
+      "gap": 0.003650929010339518
+     },
+     {
+      "range": [
+       0.1,
+       0.2
+      ],
+      "count": 12496,
+      "avgForecast": 0.14680216207659122,
+      "observedRate": 0.1379641485275288,
+      "gap": 0.008838013549062412
+     },
+     {
+      "range": [
+       0.2,
+       0.30000000000000004
+      ],
+      "count": 10288,
+      "avgForecast": 0.24889168870635991,
+      "observedRate": 0.2416407465007776,
+      "gap": 0.007250942205582311
+     },
+     {
+      "range": [
+       0.30000000000000004,
+       0.4
+      ],
+      "count": 7148,
+      "avgForecast": 0.3468454996284063,
+      "observedRate": 0.3399552322327924,
+      "gap": 0.0068902673956138805
+     },
+     {
+      "range": [
+       0.4,
+       0.5
+      ],
+      "count": 3818,
+      "avgForecast": 0.4468764384615751,
+      "observedRate": 0.4209009952854898,
+      "gap": 0.0259754431760853
+     },
+     {
+      "range": [
+       0.5,
+       0.6000000000000001
+      ],
+      "count": 5686,
+      "avgForecast": 0.5545833101956403,
+      "observedRate": 0.5487161449173409,
+      "gap": 0.0058671652782994466
+     },
+     {
+      "range": [
+       0.6000000000000001,
+       0.7000000000000001
+      ],
+      "count": 4633,
+      "avgForecast": 0.6405078794768624,
+      "observedRate": 0.6427800561191452,
+      "gap": 0.0022721766422828527
+     },
+     {
+      "range": [
+       0.7000000000000001,
+       0.8
+      ],
+      "count": 187,
+      "avgForecast": 0.715229470340962,
+      "observedRate": 0.732620320855615,
+      "gap": 0.017390850514653056
+     }
+    ],
+    "hitsDispersionRatio": 0.9284128798476741
+   }
+  }
+ ]
+}

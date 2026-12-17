@@ -9,6 +9,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createSupabaseFromEnv, fetchAllRows } from './lib/common.mjs';
 import { runHitterBacktest } from '../dist/projections.mjs';
+import { DEFAULT_HOLDOUT_FROM } from './lib/holdout.mjs';
 
 // Every variant pins the count-model knobs explicitly so the panel stays
 // comparable as DEFAULT_HITTER_OPTIONS moves with adopted winners.
@@ -116,11 +117,30 @@ async function main() {
     calibrationTable(bestCount);
   }
 
+  // Out-of-sample check of the Aug 2026 count-model choice
+  const holdoutPanel = [VARIANTS.find(v => v.variant === 'platoon shrink120'), VARIANTS.at(-1)];
+  const holdout = holdoutPanel.map(({ variant, options }) => ({
+    variant,
+    tunedOn: runHitterBacktest(appearances, probables, pitcherHand, variant, options, { before: DEFAULT_HOLDOUT_FROM }),
+    holdout: runHitterBacktest(appearances, probables, pitcherHand, variant, options, { from: DEFAULT_HOLDOUT_FROM }),
+  }));
+  lines.push(`## Out-of-sample holdout (games from ${DEFAULT_HOLDOUT_FROM})`, '');
+  lines.push('The count model was chosen on games before this date. Same walk-forward;');
+  lines.push('only the grading window differs.', '');
+  lines.push('| Variant | Window | Graded | Hits MAE | Fan hits MAE | TB MAE | Prop Brier | TB O1.5 Brier |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const row of holdout) {
+    for (const [label, r] of [['tuned-on', row.tunedOn], ['holdout', row.holdout]]) {
+      lines.push(`| ${row.variant} | ${label} | ${r.counts.graded} | ${r.hits.mae.toFixed(3)} | ${r.hits.naiveMae.toFixed(3)} | ${r.totalBases.mae.toFixed(3)} | ${r.propBrier.toFixed(4)} | ${r.propBrierByType.totalBases_1_5.toFixed(4)} |`);
+    }
+  }
+  lines.push('');
+
   const outDir = path.resolve('qa/projections');
   await mkdir(outDir, { recursive: true });
   const reportPath = path.join(outDir, `hitter-backtest-${today}.md`);
   await writeFile(reportPath, `${lines.join('\n')}\n`, 'utf8');
-  await writeFile(path.join(outDir, `hitter-backtest-${today}.json`), JSON.stringify(results, null, 1), 'utf8');
+  await writeFile(path.join(outDir, `hitter-backtest-${today}.json`), JSON.stringify({ results, holdout }, null, 1), 'utf8');
 
   console.log('');
   console.log('Variant              | Hits MAE | Fan    | TB MAE | Fan    | HR MAE | Fan    | PropBrier');

@@ -1,0 +1,15 @@
+{
+  "startedAt": "2026-12-17T01:41:27.264Z",
+  "dryRun": false,
+  "probables": {
+    "dates": 252,
+    "rows": 3109,
+    "errors": 0
+  },
+  "gamelogs": {
+    "pitchers": 527,
+    "rows": 19854,
+    "errors": 0
+  },
+  "finishedAt": "2026-12-17T01:47:29.444Z"
+}

@@ -308,6 +308,21 @@ export class PitcherProjectionTracker {
 // Walk-forward backtest
 // ============================================================
 
+/**
+ * Restrict GRADING to a date window: `from` inclusive, `before` exclusive
+ * (YYYY-MM-DD). The tracker still learns from every earlier game, so this is
+ * a leak-free out-of-sample split — e.g. grade only games after the date the
+ * model options were chosen.
+ */
+export interface GradeWindow { from?: string; before?: string }
+
+export function inGradeWindow(date: string, window?: GradeWindow): boolean {
+  if (!window) return true;
+  if (window.from && date < window.from) return false;
+  if (window.before && date >= window.before) return false;
+  return true;
+}
+
 export interface PitcherBacktestResult {
   variant: string;
   options: PitcherProjectionOptions;
@@ -333,6 +348,7 @@ export function runPitcherBacktest(
   probables: ProbableStart[],
   variant = 'marcel+opponent',
   optionOverrides?: Partial<PitcherProjectionOptions>,
+  gradeWindow?: GradeWindow,
 ): PitcherBacktestResult {
   const options = { ...DEFAULT_PITCHER_OPTIONS, ...optionOverrides };
   const tracker = new PitcherProjectionTracker(appearances, probables, options);
@@ -351,6 +367,7 @@ export function runPitcherBacktest(
 
   for (const game of sortedGames) {
     tracker.advanceTo(game.date);
+    if (!inGradeWindow(game.date, gradeWindow)) continue;
     for (const [pitcherId, opponentTeamId] of [
       [game.homeProbId, game.awayTeamId],
       [game.awayProbId, game.homeTeamId],

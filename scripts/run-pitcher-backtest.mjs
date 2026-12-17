@@ -15,6 +15,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createSupabaseFromEnv, fetchAllRows } from './lib/common.mjs';
 import { runPitcherBacktest } from '../dist/projections.mjs';
+import { DEFAULT_HOLDOUT_FROM } from './lib/holdout.mjs';
 
 const VARIANTS = [
   // workloadShrinkStarts 10 measured as over-shrinkage (dragged established
@@ -68,6 +69,18 @@ async function main() {
   const results = VARIANTS.map(({ variant, options }) =>
     runPitcherBacktest(appearances, probables, variant, options));
 
+  // Out-of-sample check of the Aug 2026 choice (bias weight 1): the same
+  // walk-forward, graded separately before and after the selection date
+  const holdoutPanel = [
+    { variant: 'no bias correction', options: { kBiasWeight: 0 } },
+    ...VARIANTS.slice(-2),
+  ];
+  const holdout = holdoutPanel.map(({ variant, options }) => ({
+    variant,
+    tunedOn: runPitcherBacktest(appearances, probables, variant, options, { before: DEFAULT_HOLDOUT_FROM }),
+    holdout: runPitcherBacktest(appearances, probables, variant, options, { from: DEFAULT_HOLDOUT_FROM }),
+  }));
+
   const today = new Date().toISOString().slice(0, 10);
   const lines = [
     '# MLB Pitcher Projection Backtest',
@@ -110,11 +123,23 @@ async function main() {
   }
   lines.push('');
 
+  lines.push(`## Out-of-sample holdout (starts from ${DEFAULT_HOLDOUT_FROM})`, '');
+  lines.push('The bias weight was chosen on starts before this date. Same walk-forward');
+  lines.push('(the tracker learns from every prior start); only the grading window differs.', '');
+  lines.push('| Variant | Window | Graded | K MAE | Fan MAE | Prop Brier | Mean proj K | Mean actual K |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const row of holdout) {
+    for (const [label, r] of [['tuned-on', row.tunedOn], ['holdout', row.holdout]]) {
+      lines.push(`| ${row.variant} | ${label} | ${r.counts.graded} | ${r.kMetrics.mae.toFixed(3)} | ${r.kMetrics.naiveMae.toFixed(3)} | ${r.propBrier.toFixed(4)} | ${r.kMetrics.meanProjected.toFixed(2)} | ${r.kMetrics.meanActual.toFixed(2)} |`);
+    }
+  }
+  lines.push('');
+
   const outDir = path.resolve('qa/projections');
   await mkdir(outDir, { recursive: true });
   const reportPath = path.join(outDir, `pitcher-backtest-${today}.md`);
   await writeFile(reportPath, `${lines.join('\n')}\n`, 'utf8');
-  await writeFile(path.join(outDir, `pitcher-backtest-${today}.json`), JSON.stringify(results, null, 1), 'utf8');
+  await writeFile(path.join(outDir, `pitcher-backtest-${today}.json`), JSON.stringify({ results, holdout }, null, 1), 'utf8');
 
   console.log('');
   console.log('Variant                     | K MAE  | Fan MAE | League MAE | Prop Brier | Mean K');

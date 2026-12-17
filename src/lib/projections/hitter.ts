@@ -16,7 +16,7 @@
 
 import { mean, poissonCDF, binomialAtLeastFractionalN, calibrationCurve } from '../math';
 import type { CalibrationBin } from '../backtest/types';
-import type { ProbableStart } from './pitcher';
+import { inGradeWindow, type GradeWindow, type ProbableStart } from './pitcher';
 
 export interface HitterAppearance {
   batterId: number;
@@ -359,6 +359,7 @@ export function runHitterBacktest(
   pitcherHand: Map<number, Hand>,
   variant = 'platoon',
   optionOverrides?: Partial<HitterProjectionOptions>,
+  gradeWindow?: GradeWindow,
 ): HitterBacktestResult {
   const options = { ...DEFAULT_HITTER_OPTIONS, ...optionOverrides };
   const tracker = new HitterProjectionTracker(appearances, probables, pitcherHand, options);
@@ -376,6 +377,7 @@ export function runHitterBacktest(
 
   for (const appearance of sorted) {
     tracker.advanceTo(appearance.date);
+    if (!inGradeWindow(appearance.date, gradeWindow)) continue;
     if (appearance.pa <= 0) continue;
     if (tracker.priorGames(appearance.batterId) < options.minPriorGames || !tracker.leagueReady()) {
       counts.skippedWarmup += 1;

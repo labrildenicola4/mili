@@ -1,0 +1,46 @@
+{
+  "startedAt": "2026-12-17T01:39:46.847Z",
+  "dryRun": false,
+  "sports": {
+    "football_nfl": {
+      "seasons": {
+        "2023": {
+          "seasontype_2": 272,
+          "seasontype_3": 13
+        },
+        "2024": {
+          "seasontype_2": 272,
+          "seasontype_3": 13
+        },
+        "2025": {
+          "seasontype_2": 272,
+          "seasontype_3": 13
+        },
+        "2026": {
+          "seasontype_2": 208,
+          "seasontype_3": 0
+        }
+      },
+      "rows": 1063
+    },
+    "football_college": {
+      "seasons": {
+        "2024": {
+          "seasontype_2": 873,
+          "seasontype_3": 46
+        },
+        "2025": {
+          "seasontype_2": 888,
+          "seasontype_3": 46
+        },
+        "2026": {
+          "seasontype_2": 902,
+          "seasontype_3": 2
+        }
+      },
+      "rows": 2757
+    }
+  },
+  "upserted": 3820,
+  "finishedAt": "2026-12-17T01:41:05.134Z"
+}

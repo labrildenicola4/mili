@@ -1,42 +1,56 @@
 # MLB Pitcher Projection Backtest
 
 - Date: 2026-12-17
-- Walk-forward over 4787 announced starts; graded 3261
-  (warm-up excluded 854, scratched probables 672).
+- Walk-forward over 6193 announced starts; graded 4477
+  (warm-up excluded 983, scratched probables 733).
 - MAE in strikeouts. "Fan baseline" = the pitcher's own season-to-date average;
   the model must beat it out of sample to claim industry standard.
 
 | Variant | K MAE | K RMSE | Fan MAE | League MAE | IP MAE | Prop Brier | Mean proj K | Dispersion |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| rate*BF .97 shrink3 | 1.820 | 2.271 | 1.817 | 2.111 | 0.944 | 0.1834 | 5.15 | 1.22 |
-| rate*BF .97 shrink1 | 1.808 | 2.264 | 1.817 | 2.111 | 0.937 | 0.1831 | 5.06 | 1.22 |
-| rate*BF .97 s1 + opp dmp | 1.799 | 2.254 | 1.817 | 2.111 | 0.937 | 0.1821 | 5.07 | 1.22 |
-| direct .97 shrink3 | 1.826 | 2.275 | 1.817 | 2.111 | 0.944 | 0.1840 | 5.13 | 1.22 |
-| direct .98 shrink3 | 1.826 | 2.277 | 1.817 | 2.111 | 0.945 | 0.1842 | 5.13 | 1.22 |
-| rate*BF .97 s3 + opp dmp | 1.811 | 2.261 | 1.817 | 2.111 | 0.944 | 0.1824 | 5.16 | 1.22 |
-| direct .97 s3 + opp dmp | 1.816 | 2.266 | 1.817 | 2.111 | 0.944 | 0.1830 | 5.15 | 1.22 |
-| default + bias .5 | 1.795 | 2.252 | 1.817 | 2.111 | 0.937 | 0.1820 | 5.01 | 1.22 |
-| default + bias 1.0 | 1.793 | 2.254 | 1.817 | 2.111 | 0.937 | 0.1821 | 4.96 | 1.22 |
+| rate*BF .97 shrink3 | 1.827 | 2.265 | 1.823 | 2.133 | 0.965 | 0.1828 | 5.13 | 1.23 |
+| rate*BF .97 shrink1 | 1.814 | 2.256 | 1.823 | 2.133 | 0.952 | 0.1823 | 5.03 | 1.23 |
+| rate*BF .97 s1 + opp dmp | 1.803 | 2.245 | 1.823 | 2.133 | 0.952 | 0.1811 | 5.04 | 1.23 |
+| direct .97 shrink3 | 1.833 | 2.269 | 1.823 | 2.133 | 0.965 | 0.1832 | 5.12 | 1.23 |
+| direct .98 shrink3 | 1.833 | 2.271 | 1.823 | 2.133 | 0.966 | 0.1834 | 5.11 | 1.23 |
+| rate*BF .97 s3 + opp dmp | 1.817 | 2.254 | 1.823 | 2.133 | 0.965 | 0.1815 | 5.13 | 1.23 |
+| direct .97 s3 + opp dmp | 1.821 | 2.257 | 1.823 | 2.133 | 0.965 | 0.1820 | 5.12 | 1.23 |
+| default + bias .5 | 1.797 | 2.241 | 1.823 | 2.133 | 0.952 | 0.1808 | 4.97 | 1.23 |
+| DEFAULT: s1 + opp + bias 1 | 1.794 | 2.241 | 1.823 | 2.133 | 0.952 | 0.1810 | 4.90 | 1.23 |
 
-Mean actual K/start 4.95 (compare each variant's mean projected K above).
+Mean actual K/start 4.88 (compare each variant's mean projected K above).
 Dispersion ratio is Var/Mean of actual strikeouts: 1.0 means the Poisson prop
 assumption is sound; materially above 1 means over-dispersion (props would need
 a negative binomial).
 
 ## Prop calibration (best variant by K MAE)
 
-Variant: **default + bias 1.0**
+Variant: **DEFAULT: s1 + opp + bias 1**
 
 | Forecast bin | n | Avg forecast | Observed over-rate | Gap |
 | --- | --- | --- | --- | --- |
-| 0%–10% | 1753 | 6.2% | 5.6% | 0.5% |
-| 10%–20% | 2556 | 15.0% | 15.6% | 0.7% |
-| 20%–30% | 2311 | 25.0% | 24.8% | 0.2% |
-| 30%–40% | 1941 | 35.0% | 35.7% | 0.7% |
-| 40%–50% | 1870 | 44.8% | 44.4% | 0.5% |
-| 50%–60% | 1748 | 55.0% | 55.6% | 0.6% |
-| 60%–70% | 1694 | 64.9% | 64.3% | 0.5% |
-| 70%–80% | 1442 | 74.8% | 75.6% | 0.7% |
-| 80%–90% | 827 | 84.3% | 84.3% | 0.0% |
-| 90%–100% | 163 | 92.2% | 92.0% | 0.2% |
+| 0%–10% | 2658 | 6.0% | 5.6% | 0.4% |
+| 10%–20% | 3575 | 14.9% | 15.4% | 0.5% |
+| 20%–30% | 3125 | 24.9% | 25.2% | 0.3% |
+| 30%–40% | 2679 | 35.0% | 36.2% | 1.2% |
+| 40%–50% | 2522 | 44.9% | 44.4% | 0.5% |
+| 50%–60% | 2369 | 55.0% | 55.5% | 0.5% |
+| 60%–70% | 2273 | 64.9% | 63.8% | 1.1% |
+| 70%–80% | 1893 | 74.8% | 74.9% | 0.1% |
+| 80%–90% | 1073 | 84.3% | 84.3% | 0.0% |
+| 90%–100% | 218 | 92.3% | 92.2% | 0.1% |
+
+## Out-of-sample holdout (starts from 2026-08-11)
+
+The bias weight was chosen on starts before this date. Same walk-forward
+(the tracker learns from every prior start); only the grading window differs.
+
+| Variant | Window | Graded | K MAE | Fan MAE | Prop Brier | Mean proj K | Mean actual K |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| no bias correction | tuned-on | 3308 | 1.800 | 1.819 | 0.1820 | 5.07 | 4.94 |
+| no bias correction | holdout | 1169 | 1.812 | 1.833 | 0.1783 | 4.97 | 4.71 |
+| default + bias .5 | tuned-on | 3308 | 1.796 | 1.819 | 0.1819 | 5.01 | 4.94 |
+| default + bias .5 | holdout | 1169 | 1.801 | 1.833 | 0.1778 | 4.85 | 4.71 |
+| DEFAULT: s1 + opp + bias 1 | tuned-on | 3308 | 1.794 | 1.819 | 0.1820 | 4.96 | 4.94 |
+| DEFAULT: s1 + opp + bias 1 | holdout | 1169 | 1.795 | 1.833 | 0.1779 | 4.74 | 4.71 |
 
