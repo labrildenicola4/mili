@@ -92,7 +92,14 @@ async function understatFetch(url: string, cacheKey: string, ttl: number, method
 
   if (!res.ok) throw new Error(`Understat ${res.status}: ${res.statusText}`);
 
-  const data = await res.json();
+  // During maintenance Understat answers 200 with an HTML holding page; say
+  // so plainly instead of surfacing a JSON parse error to the agent. (Decide
+  // on the body, not the content-type header, which is not a reliable signal.)
+  const text = await res.text();
+  if (text.trimStart().startsWith('<')) {
+    throw new Error('Understat xG data is temporarily unavailable (the source site is down for maintenance). Answer without xG and say so.');
+  }
+  const data = JSON.parse(text);
   understatCache.set(cacheKey, data, ttl);
   return data;
 }

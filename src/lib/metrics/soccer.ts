@@ -209,28 +209,30 @@ interface TeamXgRates {
   awayXgAgainst: number;
 }
 
+/** Understat season key (its start year) for a date: European seasons start in July/August. */
+export function soccerSeasonFor(date: Date = new Date()): number {
+  return date.getUTCMonth() >= 6 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
+}
+
 async function getTeamXgRates(
   supabase: SupabaseClient,
   teamName: string,
   leagueCode: string,
+  asOf: Date = new Date(),
 ): Promise<TeamXgRates | null> {
+  // Same-season xG only. The blend was measured walk-forward with per-match
+  // xG from the season being predicted; carrying last season's xG into a new
+  // season (transfers, promoted sides, new managers) was never measured, so
+  // until the current season has coverage the model stays goals-only and
+  // reports xgBlended: false. Filtering by season also keeps the query under
+  // PostgREST's 1000-row cap (two seasons of a league exceed it).
+  const season = soccerSeasonFor(asOf);
   const { data: rows } = await supabase
     .from('mili_soccer_xg')
     .select('season, team_name, h_a, xg, xga')
-    .eq('league_code', leagueCode);
-  if (!rows?.length) return null;
-
-  // Use the most recent season that has real coverage (a new season's rows
-  // accumulate via scripts/backfill-understat-xg.mjs; fall back until then)
-  const seasonCounts = new Map<number, number>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const row of rows as any[]) {
-    seasonCounts.set(row.season, (seasonCounts.get(row.season) || 0) + 1);
-  }
-  const season = Array.from(seasonCounts.entries())
-    .filter(([, count]) => count >= XG_MIN_LEAGUE_ROWS)
-    .sort((a, b) => b[0] - a[0])[0]?.[0];
-  if (season == null) return null;
+    .eq('league_code', leagueCode)
+    .eq('season', season);
+  if (!rows?.length || rows.length < XG_MIN_LEAGUE_ROWS) return null;
 
   // Resolve the queried name against Understat names: exact normalized
   // match first, then a unique containment match

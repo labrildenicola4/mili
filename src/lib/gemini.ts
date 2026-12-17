@@ -15,8 +15,10 @@ export function getGeminiClient(): GoogleGenAI {
   return _client;
 }
 
-// The model to use for chat queries
-export const GEMINI_MODEL = 'gemini-3-flash-preview';
+// The model to use for chat queries. Overridable per deployment (GEMINI_MODEL)
+// so a retired preview model can be swapped without a code release.
+export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
+export const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
 // Maximum iterations for the agentic tool-calling loop
 export const MAX_TOOL_ITERATIONS = 8;

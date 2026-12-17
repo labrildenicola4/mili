@@ -125,13 +125,16 @@ export async function POST(req: NextRequest) {
     onQueryComplete: async (data) => {
       // Only log for authenticated users
       if (token) {
+        // supabase-js reports failures in the result, it does not throw —
+        // a try/catch alone would let every failed insert pass silently
         try {
-          await supabase.from('chat_queries').insert({
+          const { error: insertError } = await supabase.from('chat_queries').insert({
             user_id: data.userId,
             query_text: data.queryText,
             response_text: data.responseText,
             tools_used: data.toolsUsed,
           });
+          if (insertError) console.error('[Mili] Failed to log query:', insertError.message);
         } catch (logError) {
           console.error('[Mili] Failed to log query:', logError);
         }

@@ -6,29 +6,29 @@
   "types": "dist/server.d.ts",
   "exports": {
     "./client": {
+      "types": "./dist/client.d.ts",
       "import": "./dist/client.mjs",
-      "require": "./dist/client.js",
-      "types": "./dist/client.d.ts"
+      "require": "./dist/client.js"
     },
     "./server": {
+      "types": "./dist/server.d.ts",
       "import": "./dist/server.mjs",
-      "require": "./dist/server.js",
-      "types": "./dist/server.d.ts"
+      "require": "./dist/server.js"
     },
     "./backtest": {
+      "types": "./dist/backtest.d.ts",
       "import": "./dist/backtest.mjs",
-      "require": "./dist/backtest.js",
-      "types": "./dist/backtest.d.ts"
+      "require": "./dist/backtest.js"
     },
     "./math": {
+      "types": "./dist/math.d.ts",
       "import": "./dist/math.mjs",
-      "require": "./dist/math.js",
-      "types": "./dist/math.d.ts"
+      "require": "./dist/math.js"
     },
     "./projections": {
+      "types": "./dist/projections.d.ts",
       "import": "./dist/projections.mjs",
-      "require": "./dist/projections.js",
-      "types": "./dist/projections.d.ts"
+      "require": "./dist/projections.js"
     }
   },
   "files": [
@@ -49,31 +49,41 @@
     "backtest:selftest": "tsup && node scripts/backtest-selftest.mjs",
     "test": "tsup && node --test scripts/tests/*.test.mjs",
     "eval:agent": "tsup && node scripts/run-agent-eval.mjs",
-    "clean": "rm -rf dist .next"
+    "clean": "rm -rf dist .next",
+    "prepack": "tsup"
   },
   "peerDependencies": {
-    "@supabase/ssr": "^0.1.0",
-    "@supabase/supabase-js": "^2.0.0"
+    "@supabase/supabase-js": "^2.0.0",
+    "react": ">=18.2.0 <20",
+    "react-dom": ">=18.2.0 <20"
   },
   "dependencies": {
     "@google/genai": "^1.45.0",
-    "@supabase/supabase-js": "^2.0.0",
-    "lucide-react": "^0.312.0",
-    "next": "^14.2.0",
-    "react": "^18.3.0",
-    "react-dom": "^18.3.0"
+    "lucide-react": "^0.312.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "tsup": "^8.0.0",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "@supabase/supabase-js": "^2.0.0",
+    "next": "^14.2.0",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/labrildenicola4/mili.git"
   },
   "license": "UNLICENSED",
-  "private": true
+  "private": true,
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  }
 }
