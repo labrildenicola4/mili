@@ -5,7 +5,8 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
-import { getEloRatings } from '../analytics';
+import { getEloRatings, eloTeamList } from '../analytics';
+import { getTeamAliases } from '../team-directory';
 import { getSeasonWindow } from '../season';
 import { getSourceWeights } from './weights';
 import {
@@ -172,22 +173,50 @@ function scoreTeamMatch(query: string, candidate: string, abbrev?: string): numb
   return Math.round((overlap / Math.max(queryTokens.length, candidateTokens.length)) * 85);
 }
 
-function findMatchingEloTeam(
-  teams: { name: string; abbrev?: string; elo: number; recentForm: number }[],
+type EloTeamRef = { name: string; abbrev?: string; elo: number; recentForm: number; teamId?: string | null };
+
+export type EloTeamResolution =
+  | { team: EloTeamRef }
+  | { ambiguous: EloTeamRef[] }
+  | { notFound: true };
+
+/**
+ * Resolve a team against the full Elo ranking. An ESPN team id, when the
+ * caller has one, is authoritative: if it isn't rated (e.g. a non-Division-I
+ * opponent with no games this season) the team is unrated — it is never
+ * re-bound by name, which would score "UTPB Falcons" as Air Force. Names are
+ * for callers without ids, and in college sports names are mascots shared by
+ * dozens of schools ("Tigers", "Eagles"), so a tie at the best score is
+ * reported as ambiguous rather than bound to whichever school is listed first.
+ */
+export function resolveEloTeam(
+  teams: EloTeamRef[],
   query: string,
-) {
-  let bestMatch: { name: string; abbrev?: string; elo: number; recentForm: number } | null = null;
-  let bestScore = -1;
-
-  for (const team of teams) {
-    const score = scoreTeamMatch(query, team.name, team.abbrev);
-    if (score > bestScore) {
-      bestMatch = team;
-      bestScore = score;
-    }
+  teamId?: string | null,
+  aliases?: Map<string, string[]>, // ESPN id -> school names (see team-directory.ts)
+): EloTeamResolution {
+  if (teamId) {
+    const byId = teams.find(team => team.teamId != null && String(team.teamId) === String(teamId));
+    return byId ? { team: byId } : { notFound: true };
   }
+  let bestScore = -1;
+  let best: EloTeamRef[] = [];
+  for (const team of teams) {
+    const schoolNames = (team.teamId != null && aliases?.get(String(team.teamId))) || [];
+    const score = Math.max(
+      scoreTeamMatch(query, team.name, team.abbrev),
+      ...schoolNames.map(name => scoreTeamMatch(query, name)),
+    );
+    if (score > bestScore) { bestScore = score; best = [team]; }
+    else if (score === bestScore) best.push(team);
+  }
+  if (bestScore < 70 || best.length === 0) return { notFound: true };
+  return best.length === 1 ? { team: best[0] } : { ambiguous: best };
+}
 
-  return bestScore >= 70 ? bestMatch : null;
+function findMatchingEloTeam(teams: EloTeamRef[], query: string, teamId?: string | null): EloTeamRef | null {
+  const resolution = resolveEloTeam(teams, query, teamId);
+  return 'team' in resolution ? resolution.team : null;
 }
 
 function teamNamesMatch(query: string, candidate: string): boolean {
@@ -313,13 +342,14 @@ async function extractFeatures(
   homeTeam: string,
   awayTeam: string,
   neutralSite: boolean,
-  eloData: { topTeams: { name: string; elo: number; recentForm: number }[] },
+  eloData: { topTeams: { name: string; elo: number; recentForm: number }[]; allTeams?: EloTeamRef[] },
+  teamIds?: { home?: string | null; away?: string | null },
 ): Promise<{ features: FeatureVector; homeElo: number; awayElo: number } | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = (eloData.topTeams || []) as any[];
+  const allTeams = (eloData.allTeams || eloData.topTeams || []) as any[];
 
-  const homeEloTeam = findMatchingEloTeam(allTeams, homeTeam);
-  const awayEloTeam = findMatchingEloTeam(allTeams, awayTeam);
+  const homeEloTeam = findMatchingEloTeam(allTeams, homeTeam, teamIds?.home);
+  const awayEloTeam = findMatchingEloTeam(allTeams, awayTeam, teamIds?.away);
 
   if (!homeEloTeam || !awayEloTeam) return null;
 
@@ -431,7 +461,7 @@ const MODEL_TTL = 60 * 60 * 1000; // 1 hour
 async function getOrTrainModel(
   supabase: SupabaseClient,
   sport: string,
-  eloData: { topTeams: { name: string; elo: number; recentForm: number }[] },
+  eloData: { topTeams: { name: string; elo: number; recentForm: number }[]; allTeams?: EloTeamRef[] },
 ): Promise<{ model: LogisticRegressionModel; sampleSize: number } | null> {
   const cached = modelCache.get(sport);
   if (cached && Date.now() - cached.trainedAt < MODEL_TTL) {
@@ -445,7 +475,7 @@ async function getOrTrainModel(
   // The old first-word substring matching collided ("Los Angeles Lakers" vs
   // "Los Angeles Clippers"), silently training on wrong Elo values.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = (eloData.topTeams || []) as any[];
+  const allTeams = (eloData.allTeams || eloData.topTeams || []) as any[];
   const eloByTeamId = new Map(
     allTeams.filter(t => t.teamId).map(t => [String(t.teamId), t]));
   const eloByName = new Map(
@@ -565,7 +595,7 @@ export async function predictGame(
   awayTeam: string,
   marketHomeProb?: number,
   injuryAdjustments?: { home: number; away: number }, // Elo adjustments from player impact
-  options?: { neutralSite?: boolean },
+  options?: { neutralSite?: boolean; homeTeamId?: string | null; awayTeamId?: string | null },
 ): Promise<ModelPrediction | { error: string }> {
   // Per-sport source weights, measured by the walk-forward backtest
   const weights = getSourceWeights(sport);
@@ -575,8 +605,31 @@ export async function predictGame(
   const eloData = await getEloRatings(supabase, sport);
   if (eloData.error) return { error: `Elo unavailable: ${eloData.error}` };
 
+  // Resolve each team once — ESPN id when given, else name/abbreviation or
+  // (college) school name — and refuse to guess between same-named teams.
+  // Feature extraction then binds by the resolved id, so both stages agree.
+  const ranking = eloTeamList(eloData) as EloTeamRef[];
+  const aliases = await getTeamAliases(sport);
+  const resolvedIds: { home?: string | null; away?: string | null } = {};
+  for (const [label, query, id] of [
+    ['home', homeTeam, options?.homeTeamId], ['away', awayTeam, options?.awayTeamId],
+  ] as const) {
+    const resolution = resolveEloTeam(ranking, query, id, aliases);
+    if ('ambiguous' in resolution) {
+      const candidates = resolution.ambiguous.slice(0, 40).map(team => {
+        const school = team.teamId != null ? aliases.get(String(team.teamId))?.[0] : undefined;
+        return `${school || team.name} (${team.abbrev || '?'})`;
+      }).join(', ');
+      return {
+        error: `"${query}" (${label}) matches ${resolution.ambiguous.length} teams: ${candidates}. ` +
+          'Retry with the school name or abbreviation.',
+      };
+    }
+    if ('team' in resolution) resolvedIds[label] = resolution.team.teamId ?? null;
+  }
+
   // Extract features (now includes SOS, rest, sport-specific)
-  const featureResult = await extractFeatures(supabase, sport, homeTeam, awayTeam, neutral, eloData);
+  const featureResult = await extractFeatures(supabase, sport, homeTeam, awayTeam, neutral, eloData, resolvedIds);
   if (!featureResult) {
     return { error: `Could not find teams "${homeTeam}" and/or "${awayTeam}" in Elo rankings.` };
   }

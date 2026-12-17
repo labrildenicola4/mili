@@ -5,7 +5,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
-import { getEloRatings } from './analytics';
+import { getEloRatings, eloTeamList } from './analytics';
 import { getScheduleFactors } from './metrics';
 
 // ============================================================
@@ -140,7 +140,7 @@ export async function getPlayerImpact(
   // Get Elo data for base rating
   const eloData = await getEloRatings(supabase, sport);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = ((eloData as any).topTeams || []) as any[];
+  const allTeams = eloTeamList(eloData);
   const team = allTeams.find((t: { name: string }) =>
     t.name.toLowerCase().includes(teamName.toLowerCase()));
   const baseElo = team?.elo ?? 1500;

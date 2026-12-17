@@ -5,7 +5,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
-import { getEloRatings, getSituationalSplits, detectTrends } from './analytics';
+import { getEloRatings, eloTeamList, getSituationalSplits, detectTrends } from './analytics';
 import { predictGame } from './model';
 import { getPlayerImpact } from './player-impact';
 
@@ -160,7 +160,7 @@ export async function convinceMe(
   // --- Elo-based arguments ---
   if (eloData.topTeams) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const allTeams = eloData.topTeams as any[];
+    const allTeams = eloTeamList(eloData);
     const team = allTeams.find((t: { name: string }) =>
       t.name.toLowerCase().includes(teamName.toLowerCase()));
 

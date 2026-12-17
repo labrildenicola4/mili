@@ -9,7 +9,7 @@ import {
   fetchSportOdds, extractConsensusOdds, americanToProb, toOddsSport,
   type OddsSport, type OddsApiEvent, type SportsbookOdds,
 } from './the-odds-api';
-import { getEloRatings } from './analytics';
+import { getEloRatings, eloTeamList } from './analytics';
 import {
   expectedValue, kellyCriterion, americanToDecimal, removeVig,
   type EVResult, type KellyResult,
@@ -349,7 +349,7 @@ export async function getModelVsMarket(
   if (eloData.error) return { error: `Elo data unavailable: ${eloData.error}` };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = (eloData.topTeams || []) as any[];
+  const allTeams = eloTeamList(eloData);
 
   const ELO_HOME_ADVANTAGE: Record<string, number> = {
     nba: 65, nfl: 50, mlb: 30, ncaab: 65, cfb: 75, nhl: 40,

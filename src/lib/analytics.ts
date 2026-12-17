@@ -198,6 +198,16 @@ interface EloTeam {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/**
+ * Every rated team from a getEloRatings result. Use this for lookups and
+ * league-wide distributions; `topTeams` is only the display top 100, which in
+ * college sports (~360 teams) misses most of the league.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function eloTeamList(eloData: any): any[] {
+  return (eloData?.allTeams || eloData?.topTeams || []) as any[];
+}
+
 export async function getEloRatings(supabase: SupabaseClient, sport: string): Promise<any> {
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return { error: `Unknown sport: ${sport}` };
@@ -328,6 +338,11 @@ export async function getEloRatings(supabase: SupabaseClient, sport: string): Pr
     teamsRanked: ranked.length,
     gamesProcessed: games.length,
     topTeams: ranked.slice(0, 100),
+    // Every rated team — for identity lookups (predictor, odds, profiles).
+    // topTeams is a display slice: college sports have ~360 teams, and
+    // resolving a matchup against only the top 100 failed for most games and
+    // could bind a shared mascot ("Tigers") to the wrong school.
+    allTeams: ranked,
     hottestTeams: [...ranked].sort((a, b) => b.recentForm - a.recentForm).slice(0, 10),
     coldestTeams: [...ranked].sort((a, b) => a.recentForm - b.recentForm).slice(0, 10),
   };
@@ -353,7 +368,7 @@ export async function predictMatchup(
 
   // Find teams in Elo rankings
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = eloData.topTeams as any[];
+  const allTeams = eloTeamList(eloData);
   const t1 = allTeams.find((t: { name: string }) =>
     t.name.toLowerCase().includes(team1.toLowerCase()),
   );

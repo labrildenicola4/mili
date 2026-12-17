@@ -7,7 +7,7 @@ type SupabaseClient = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GameRecord = any;
 
-import { getEloRatings, detectTrends } from './analytics';
+import { getEloRatings, eloTeamList, detectTrends } from './analytics';
 import { getSeasonWindow } from './season';
 
 const SPORT_TYPE_MAP: Record<string, string> = {
@@ -209,9 +209,8 @@ export async function generateDayBriefings(supabase: SupabaseClient, sport: stri
   const eloData = await getEloRatings(supabase, sport);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const eloMap = new Map<string, any>();
-  if (eloData.topTeams) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const team of eloData.topTeams as any[]) {
+  if (!eloData.error) {
+    for (const team of eloTeamList(eloData)) {
       eloMap.set(team.name.toLowerCase(), team);
     }
   }
@@ -256,9 +255,8 @@ export async function generateSingleBriefing(supabase: SupabaseClient, sport: st
   const eloData = await getEloRatings(supabase, sport);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const eloMap = new Map<string, any>();
-  if (eloData.topTeams) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const team of eloData.topTeams as any[]) {
+  if (!eloData.error) {
+    for (const team of eloTeamList(eloData)) {
       eloMap.set(team.name.toLowerCase(), team);
     }
   }

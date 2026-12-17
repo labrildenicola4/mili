@@ -16,7 +16,7 @@ type SupabaseClient = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface GameRecord { [key: string]: any }
 
-import { getEloRatings } from './analytics';
+import { getEloRatings, eloTeamList } from './analytics';
 import { fetchAllRows } from './supabase-utils';
 import { getSeasonWindow } from './season';
 
@@ -566,7 +566,7 @@ export async function buildTournamentProfiles(supabase: SupabaseClient): Promise
   if (eloData.error) return { error: eloData.error };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allEloTeams: any[] = [...(eloData.topTeams || [])];
+  const allEloTeams: any[] = [...eloTeamList(eloData)];
 
   // Build Elo lookup
   const eloMap = new Map<string, number>();

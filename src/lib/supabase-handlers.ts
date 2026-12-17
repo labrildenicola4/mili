@@ -132,7 +132,7 @@ async function trackPredictionIfPossible(
   const predictedWinner = homeWinProb >= awayWinProb ? game.homeTeam : game.awayTeam;
   const confidence = Math.max(50, Math.min(100, Math.round(Math.max(homeWinProb, awayWinProb))));
 
-  await logPrediction(supabase, {
+  const logged = await logPrediction(supabase, {
     sport,
     gameId: game.gameId,
     homeTeam: game.homeTeam,
@@ -143,6 +143,9 @@ async function trackPredictionIfPossible(
     method: prediction.model?.method || 'ensemble',
     predictedAt: new Date().toISOString(),
   });
+  // Best-effort (never blocks the answer), but never silent: an unlogged
+  // prediction is a hole in the self-graded track record
+  if (!logged.success) console.error('[Mili] Prediction not logged:', logged.error);
 }
 
 async function refreshTrackedResults(
@@ -1619,7 +1622,10 @@ export function createSupabaseHandlers(supabase: SupabaseClient): Record<string,
       const cached = toolResultCache.get(cacheKey);
       if (cached) return cached;
 
-      const result = await getEloRatings(supabase, args.sport);
+      const full = await getEloRatings(supabase, args.sport);
+      // The full ranking (allTeams) is for internal lookups; the model sees the display slice
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { allTeams: _allTeams, ...result } = full as typeof full & { allTeams?: unknown };
       if (!result.error) toolResultCache.set(cacheKey, result, 30 * 60_000); // 30 min — Elo changes slowly
       return result;
     },

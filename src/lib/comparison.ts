@@ -5,7 +5,7 @@
 type SupabaseClient = any;
 
 import type { ChatVisualization } from '../types';
-import { getEloRatings, detectTrends } from './analytics';
+import { getEloRatings, eloTeamList, detectTrends } from './analytics';
 import { fetchAllRows } from './supabase-utils';
 import { getSeasonWindow } from './season';
 
@@ -218,7 +218,7 @@ async function buildTeamProfile(
   leagueMetrics: LeagueTeamMetrics | null,
 ): Promise<TeamProfile | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const allTeams = (eloData.topTeams || []) as any[];
+  const allTeams = eloTeamList(eloData);
   const team = allTeams.find((t: { name: string }) =>
     t.name.toLowerCase().includes(requestedTeamName.toLowerCase()));
   if (!team) return null;
@@ -345,11 +345,11 @@ export async function compareTeams(supabase: SupabaseClient, sport: string, team
   const eloData = await getEloRatings(supabase, sport);
   if (eloData.error) return eloData;
   const leagueMetrics = await buildLeagueTeamMetrics(supabase, sport);
-  const eloValues = Array.isArray(eloData.topTeams)
-    ? eloData.topTeams.map((team: { elo?: number }) => Number(team.elo)).filter((value: number) => Number.isFinite(value))
+  const eloValues = eloTeamList(eloData).length
+    ? eloTeamList(eloData).map((team: { elo?: number }) => Number(team.elo)).filter((value: number) => Number.isFinite(value))
     : [];
-  const recentFormValues = Array.isArray(eloData.topTeams)
-    ? eloData.topTeams.map((team: { recentForm?: number }) => Number(team.recentForm)).filter((value: number) => Number.isFinite(value))
+  const recentFormValues = eloTeamList(eloData).length
+    ? eloTeamList(eloData).map((team: { recentForm?: number }) => Number(team.recentForm)).filter((value: number) => Number.isFinite(value))
     : [];
 
   const [t1, t2] = await Promise.all([
@@ -463,7 +463,7 @@ export async function simulateSeason(supabase: SupabaseClient, sport: string, si
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const eloMap = new Map<string, any>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const team of (eloData.topTeams || []) as any[]) {
+  for (const team of eloTeamList(eloData)) {
     eloMap.set(team.name.toLowerCase(), team);
   }
 

@@ -5,7 +5,7 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SupabaseClient = any;
 
-import { getEloRatings } from './analytics';
+import { getEloRatings, eloTeamList } from './analytics';
 import { checkGlobalBudget } from './security';
 import { oddsCache, buildOddsCacheKey } from './cache';
 
@@ -69,9 +69,8 @@ export async function getAggregatedOdds(
   // --- Source 1: Elo (always available, weight 0.5) ---
   try {
     const eloData = await getEloRatings(supabase, sport);
-    if (eloData.topTeams) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const allTeams = eloData.topTeams as any[];
+    if (!eloData.error) {
+      const allTeams = eloTeamList(eloData);
       const home = allTeams.find((t: { name: string }) =>
         t.name.toLowerCase().includes(homeTeam.toLowerCase()));
       const away = allTeams.find((t: { name: string }) =>

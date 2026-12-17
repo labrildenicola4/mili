@@ -496,7 +496,7 @@ export async function getMarchMadnessRecap(supabase: SupabaseClient, date?: stri
 // Tournament Predictions — TRS-adjusted Log5, neutral site
 // ============================================================
 
-import { getEloRatings } from './analytics';
+import { getEloRatings, eloTeamList } from './analytics';
 import { buildTournamentProfiles, trsAdjustedProbability, log5Probability } from './tournament-profile';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -526,7 +526,7 @@ export async function getMarchMadnessPredictions(supabase: SupabaseClient, date?
   // Fallback: also get Elo ratings for teams not in profiles
   const eloData = await getEloRatings(supabase, 'ncaab');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const eloTeams: any[] = eloData.topTeams || [];
+  const eloTeams: any[] = eloTeamList(eloData);
 
   const round = inferRound(targetDate) || 'Tournament';
 

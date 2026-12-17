@@ -21,7 +21,7 @@ export { evaluatePolicyScope, type PolicyDecision, type PolicyDecisionLabel } fr
 export { ResponseCache } from './lib/cache';
 
 // Analytics (for direct use outside chat)
-export { getSituationalSplits, getEloRatings, predictMatchup, detectTrends } from './lib/analytics';
+export { getSituationalSplits, getEloRatings, eloTeamList, predictMatchup, detectTrends } from './lib/analytics';
 
 // Briefings & Predictions (for direct use / cron jobs)
 export { generateDayBriefings, generateSingleBriefing } from './lib/briefings';
@@ -94,7 +94,7 @@ export {
 } from './lib/metrics';
 
 // Multi-Factor Prediction Model
-export { predictGame, type ModelPrediction, type FeatureVector, type SportFeatures } from './lib/model';
+export { predictGame, resolveEloTeam, type EloTeamResolution, type ModelPrediction, type FeatureVector, type SportFeatures } from './lib/model';
 
 // Value Detection Engine
 export { logValueEdge, gradeValueEdges, getValueRecord } from './lib/value/scanner';
