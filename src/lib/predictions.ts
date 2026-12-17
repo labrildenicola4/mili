@@ -6,6 +6,7 @@
 type SupabaseClient = any;
 
 import { calibrationReport } from './math';
+import { fetchAllRows } from './supabase-utils';
 
 export interface Prediction {
   sport: string;
@@ -17,6 +18,12 @@ export interface Prediction {
   confidence: number; // 0-100
   method: string; // 'elo', 'polymarket', 'combined'
   predictedAt: string;
+  /**
+   * Separates record streams that may predict the same game. The daily track
+   * record logs under 'track' so an ad-hoc chat prediction (which can include
+   * market prices) never overwrites the model-only public record.
+   */
+  namespace?: string;
 }
 
 export interface PredictionResult {
@@ -44,7 +51,7 @@ export async function logPrediction(
   const { error } = await supabase
     .from('mili_predictions')
     .upsert({
-      id: `${prediction.sport}_${prediction.gameId}`,
+      id: `${prediction.namespace ? `${prediction.namespace}:` : ''}${prediction.sport}_${prediction.gameId}`,
       sport: prediction.sport,
       game_id: prediction.gameId,
       home_team: prediction.homeTeam,
@@ -67,59 +74,83 @@ export async function logPrediction(
 /**
  * Grade predictions against actual results.
  * Call this after games complete (e.g., in a cron or on-demand).
+ *
+ * Grades every ungraded prediction (optionally for one date) whose game is
+ * final in espn_games_cache. A tie/draw is graded as a miss for either pick
+ * (the prediction was "this team wins"). Names are compared exactly: both
+ * sides come from the same cache row (see logPrediction's callers), and
+ * substring matching could grade a pick against the wrong team.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function gradePredictions(supabase: SupabaseClient, sport: string, date?: string): Promise<any> {
   const sportType = SPORT_TYPE_MAP[sport];
   if (!sportType) return { error: `Unknown sport: ${sport}` };
 
-  // Get ungraded predictions
-  let q = supabase
-    .from('mili_predictions')
-    .select('*')
-    .eq('sport', sport)
-    .is('actual_winner', null);
-  if (date) q = q.eq('game_date', date);
-  const { data: predictions, error } = await q.limit(50);
+  // Ungraded predictions, paginated past PostgREST's 1000-row cap
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const predictions: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    let q = supabase
+      .from('mili_predictions')
+      .select('id, game_id, predicted_winner')
+      .eq('sport', sport)
+      .is('actual_winner', null)
+      .order('id', { ascending: true });
+    if (date) q = q.eq('game_date', date);
+    const { data, error } = await q.range(from, from + 999);
+    if (error) return { error: error.message };
+    predictions.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  if (!predictions.length) return { message: 'No ungraded predictions found.', graded: 0, correct: 0, accuracy: 0 };
 
-  if (error) return { error: error.message };
-  if (!predictions?.length) return { message: 'No ungraded predictions found.' };
+  // Final scores for those games, in batches
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const finals = new Map<string, any>();
+  const gameIds = Array.from(new Set(predictions.map(p => String(p.game_id))));
+  for (let i = 0; i < gameIds.length; i += 200) {
+    const { data, error } = await supabase
+      .from('espn_games_cache')
+      .select('espn_game_id, home_team_name, away_team_name, home_score, away_score')
+      .eq('sport_type', sportType)
+      .eq('status', 'final')
+      .in('espn_game_id', gameIds.slice(i, i + 200));
+    if (error) return { error: error.message };
+    for (const game of data ?? []) finals.set(String(game.espn_game_id), game);
+  }
 
   let graded = 0;
   let correct = 0;
-
+  let failed = 0;
+  let pending = 0;
   for (const pred of predictions) {
-    // Look up the actual game result
-    const { data: game } = await supabase
-      .from('espn_games_cache')
-      .select('home_team_name, away_team_name, home_score, away_score, status')
-      .eq('sport_type', sportType)
-      .eq('espn_game_id', pred.game_id)
-      .eq('status', 'final')
-      .single();
+    const game = finals.get(String(pred.game_id));
+    if (!game || game.home_score == null || game.away_score == null) { pending++; continue; }
 
-    if (!game) continue; // Game not finished yet
+    const homeScore = Number(game.home_score);
+    const awayScore = Number(game.away_score);
+    const actualWinner = homeScore === awayScore ? 'Draw'
+      : homeScore > awayScore ? game.home_team_name : game.away_team_name;
+    const isCorrect = actualWinner !== 'Draw'
+      && String(pred.predicted_winner).trim().toLowerCase() === String(actualWinner).trim().toLowerCase();
 
-    const homeWon = (game.home_score ?? 0) > (game.away_score ?? 0);
-    const actualWinner = homeWon ? game.home_team_name : game.away_team_name;
-    const isCorrect = actualWinner.toLowerCase().includes(pred.predicted_winner.toLowerCase())
-      || pred.predicted_winner.toLowerCase().includes(actualWinner.toLowerCase());
-
-    // Update the prediction with the result
-    await supabase
+    const { error } = await supabase
       .from('mili_predictions')
-      .update({
-        actual_winner: actualWinner,
-        correct: isCorrect,
-        graded_at: new Date().toISOString(),
-      })
+      .update({ actual_winner: actualWinner, correct: isCorrect, graded_at: new Date().toISOString() })
       .eq('id', pred.id);
+    if (error) { failed++; continue; }
 
     graded++;
     if (isCorrect) correct++;
   }
 
-  return { graded, correct, accuracy: graded > 0 ? Math.round((correct / graded) * 1000) / 10 : 0 };
+  return {
+    graded,
+    correct,
+    pending,
+    failed,
+    accuracy: graded > 0 ? Math.round((correct / graded) * 1000) / 10 : 0,
+  };
 }
 
 /**
@@ -127,16 +158,24 @@ export async function gradePredictions(supabase: SupabaseClient, sport: string, 
  * Includes Brier score, calibration curve, and win-rate breakdowns.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function getPredictionRecord(supabase: SupabaseClient, sport?: string): Promise<any> {
-  let q = supabase
-    .from('mili_predictions')
-    .select('sport, correct, confidence, method, game_date')
-    .not('correct', 'is', null); // Only graded predictions
-  if (sport) q = q.eq('sport', sport);
-  const { data, error } = await q;
+export async function getPredictionRecord(
+  supabase: SupabaseClient,
+  sport?: string,
+  options?: { methodPrefix?: string }, // e.g. 'track:' for the daily public record only
+): Promise<any> {
+  // Paginated: a daily record passes PostgREST's 1000-row cap within weeks
+  const { data, error } = await fetchAllRows<{ sport: string; correct: boolean; confidence: number; method: string; game_date: string }>(
+    supabase, 'mili_predictions', 'id, sport, correct, confidence, method, game_date',
+    q => {
+      let query = q.not('correct', 'is', null); // Only graded predictions
+      if (sport) query = query.eq('sport', sport);
+      if (options?.methodPrefix) query = query.like('method', `${options.methodPrefix}%`);
+      return query.order('id', { ascending: true });
+    },
+  );
 
   if (error) {
-    if (error.code === '42P01') return { error: 'Predictions table not set up yet. Run the migration first.' };
+    if (/does not exist/i.test(error.message)) return { error: 'Predictions table not set up yet. Run the migration first.' };
     return { error: error.message };
   }
   if (!data?.length) return { message: 'No graded predictions yet.' };

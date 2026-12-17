@@ -1,0 +1,75 @@
+# Daily data capture + public track record — replaces the laptop crontab,
+# which only fired on days the Mac happened to be awake (~27 of 128 days
+# between August and December 2026).
+#
+#   1. Market snapshot   (Polymarket always; sportsbook consensus if ODDS_API_KEY is set)
+#   2. Injury snapshot   (ESPN, free)
+#   3. Track record      (log pre-game model probabilities for the next ~26h,
+#                         grade finished games, print the running record)
+#
+# No Gemini and no paid APIs. Free on a public repo. Writes only to the Mili
+# tables (mili_market_snapshots, mili_injury_snapshots, mili_predictions).
+#
+# Setup (repo Settings -> Secrets and variables -> Actions):
+#   NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   (required)
+#   ODDS_API_KEY                                          (optional)
+# Until the required secrets exist the job skips with a notice instead of failing.
+#
+# GitHub pauses scheduled workflows after 60 days without repository activity;
+# re-enable from the Actions tab if that happens.
+
+name: daily
+
+on:
+  schedule:
+    - cron: '15 14 * * *'   # 14:15 UTC = 9:15 ET, before the day's first games
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Supabase secrets not configured; skipping daily capture."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install and build
+        if: steps.secrets.outputs.ok == 'true'
+        run: npm ci && npx tsup
+
+      # Each capture runs even if an earlier one failed; any failure still
+      # marks the run red (and GitHub emails the repo owner).
+      - name: Market snapshot
+        if: ${{ !cancelled() && steps.secrets.outputs.ok == 'true' }}
+        run: node scripts/log-odds-snapshot.mjs
+      - name: Injury snapshot
+        if: ${{ !cancelled() && steps.secrets.outputs.ok == 'true' }}
+        run: node scripts/snapshot-injuries.mjs
+      - name: Track record (log upcoming, grade finished)
+        if: ${{ !cancelled() && steps.secrets.outputs.ok == 'true' }}
+        run: node scripts/daily-track-record.mjs
