@@ -122,6 +122,11 @@ export async function POST(req: NextRequest) {
     userId,
     tier,
     dailyCount,
+    // Covers what the query log misses: anonymous users and failed answers.
+    // Counts only, so no user id or question text reaches the server log.
+    onUsage: (usage, outcome) => {
+      console.log('[Mili] usage', JSON.stringify({ tier, outcome, ...usage }));
+    },
     onQueryComplete: async (data) => {
       // Only log for authenticated users
       if (token) {
@@ -133,6 +138,11 @@ export async function POST(req: NextRequest) {
             query_text: data.queryText,
             response_text: data.responseText,
             tools_used: data.toolsUsed,
+            model: data.usage.model,
+            gemini_calls: data.usage.calls,
+            token_count_input: data.usage.inputTokens,
+            token_count_cached: data.usage.cachedTokens,
+            token_count_output: data.usage.outputTokens,
           });
           if (insertError) console.error('[Mili] Failed to log query:', insertError.message);
         } catch (logError) {

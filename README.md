@@ -112,14 +112,16 @@ CI (`.github/workflows/ci.yml`) runs the type-check, unit tests, and selftest he
 
 ## Charts are first-class output
 
-`src/components/MiliVisualization.tsx` is a from-scratch SVG chart renderer — no charting library — that draws four chart kinds: grouped bars, donut, single-player radial profiles, and multi-player radar overlays. The model emits a typed visualization payload (a discriminated union over the four kinds) as part of its streamed response, and the client renders it. Light and dark themes supported.
+`src/components/MiliVisualization.tsx` is a from-scratch SVG chart renderer — no charting library — that draws four chart kinds: grouped bars, donut, single-player radial profiles, and multi-player radar overlays. Tools return typed visualization payloads (a discriminated union over the four kinds) that stream straight to the client; the model is sent only the numbers behind them (`src/lib/tool-result.ts`), since the agent loop resends every tool result on each later call. Light and dark themes supported.
 
 ## Guardrails
 
 `src/lib/security.ts` treats cost and safety as product features:
 
-- Sliding-window per-user rate limits and per-tier daily caps
-- **Global hourly ceilings on Gemini and Polymarket calls** — the whole system fails closed before a bill can run away
+- Sliding-window per-user rate limits and per-tier daily caps (5 free, 25 Pro; override with `configureLimits`). The host passes today's count from its database for **both** tiers; the engine also keeps its own count and uses the higher one, so a missing count cannot switch the cap off
+- Tokens measured per question: `onUsage` reports every question that reached Gemini, including failed and cancelled ones, and the query log stores the counts
+- Closing the stream stops the agent loop, so abandoned questions stop costing money
+- **Hourly ceilings on Gemini and Polymarket calls**, shared by all users of a server instance, that fail closed before a bill can run away
 - Output scrubbing that redacts key names and secret-shaped strings from model responses
 - Postgres RLS with service-role separation (`sql/migration.sql`)
 

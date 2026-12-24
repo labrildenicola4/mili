@@ -3,6 +3,7 @@
 
 import type { FunctionDeclaration } from '@google/genai';
 import { TOOL_DISPLAY_NAMES } from '../types';
+import { fitToolResult } from './tool-result';
 
 // ============================================================
 // Tool handler registry
@@ -1376,8 +1377,6 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
 // Tool executor
 // ============================================================
 
-const MAX_RESULT_SIZE = 50_000;
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function executeToolCall(name: string, args: any): Promise<any> {
   const handler = TOOL_REGISTRY.get(name);
@@ -1391,20 +1390,7 @@ export async function executeToolCall(name: string, args: any): Promise<any> {
     // Gemini function_response requires a Struct (object), not an array
     const wrapped = Array.isArray(result) ? { data: result } : (typeof result === 'object' && result !== null ? result : { value: result });
 
-    const json = JSON.stringify(wrapped);
-
-    if (json.length > MAX_RESULT_SIZE) {
-      if (Array.isArray(result)) {
-        const sliced = result.slice(0, Math.min(result.length, 20));
-        return {
-          data: sliced,
-          _note: `Showing ${sliced.length} of ${result.length} total results.`,
-        };
-      }
-      return { data: wrapped, _truncated: true, _note: 'Large result set.' };
-    }
-
-    return wrapped;
+    return fitToolResult(wrapped);
   } catch (error) {
     console.error(`Mili tool execution failed [${name}]:`, error);
     return {

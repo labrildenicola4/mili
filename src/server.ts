@@ -4,13 +4,14 @@
 // API handler + tool registration
 export { handleMiliChat, FREE_DAILY_LIMIT } from './api/chat-handler';
 export { configureLimits, getLimits, getGlobalBudgetStatus } from './api/chat-handler';
-export type { RateLimits } from './api/chat-handler';
+export type { RateLimits, TokenUsage, ChatOutcome } from './api/chat-handler';
 export { registerToolHandlers, TOOL_DECLARATIONS, executeToolCall } from './lib/tools';
+export { fitToolResult, toModelResult, extractVisualizations, MAX_RESULT_SIZE } from './lib/tool-result';
 export { createSupabaseHandlers } from './lib/supabase-handlers';
 export { getGeminiClient, getSystemPrompt, GEMINI_MODEL } from './lib/gemini';
 
 // Security
-export { checkRateLimit, validateChatInput, sanitizeToolArgs, sanitizeQueryArg, sanitizeToolOutput, filterResponseContent } from './lib/security';
+export { checkRateLimit, recordQuestion, validateChatInput, sanitizeToolArgs, sanitizeQueryArg, sanitizeToolOutput, filterResponseContent } from './lib/security';
 export {
   withSecurityHeaders, withCorsHeaders, validateOrigin, handlePreflight,
   validateRequest, safeErrorResponse, secureJsonResponse, logSecurityEvent,

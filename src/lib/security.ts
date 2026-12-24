@@ -10,6 +10,8 @@ interface RateBucket {
   tokens: number;
   lastRefill: number;
   requests: number[]; // timestamps of recent requests
+  day: string;        // ET date that `dayCount` belongs to
+  dayCount: number;   // questions this instance answered on that date
   flagged: boolean;   // abuse flag
 }
 
@@ -21,7 +23,11 @@ export interface RateLimits {
   perMinute: number;
   /** Max requests per hour per user (default: 60) */
   perHour: number;
-  /** Max requests per day for pro users (default: 200) */
+  /**
+   * Max requests per day for pro users (default: 25). A typical question costs
+   * a few cents of model time, so this is what bounds the monthly bill of one
+   * heavy subscriber.
+   */
   proDailyLimit: number;
   /** Max requests per day for free users (default: 5) */
   freeDailyLimit: number;
@@ -36,7 +42,7 @@ export interface RateLimits {
 const DEFAULT_LIMITS: RateLimits = {
   perMinute: 10,
   perHour: 60,
-  proDailyLimit: 200,
+  proDailyLimit: 25,
   freeDailyLimit: 5,
   maxConcurrent: 2,
   polymarketPerHour: 100,
@@ -59,10 +65,20 @@ const globalCounters = {
   gemini: { count: 0, resetAt: 0 },
 };
 
+const etDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+
+/** Daily limits reset at midnight Eastern, matching get_daily_query_count. */
+function currentDayET(now: number): string {
+  return etDate.format(now);
+}
+
 function getOrCreateBucket(userId: string): RateBucket {
   let bucket = buckets.get(userId);
   if (!bucket) {
-    bucket = { tokens: _limits.perMinute, lastRefill: Date.now(), requests: [], flagged: false };
+    bucket = {
+      tokens: _limits.perMinute, lastRefill: Date.now(), requests: [],
+      day: '', dayCount: 0, flagged: false,
+    };
     buckets.set(userId, bucket);
   }
   return bucket;
@@ -78,8 +94,11 @@ function cleanupStaleBuckets(): void {
   lastCleanup = now;
 
   const staleThreshold = 60 * 60 * 1000; // 1 hour
+  const today = currentDayET(now);
   for (const [userId, bucket] of buckets) {
-    if (now - bucket.lastRefill > staleThreshold && bucket.requests.length === 0) {
+    const lastRequest = bucket.requests[bucket.requests.length - 1] ?? bucket.lastRefill;
+    // Keep today's buckets: they hold the daily count
+    if (now - lastRequest > staleThreshold && bucket.day !== today) {
       buckets.delete(userId);
     }
   }
@@ -96,6 +115,11 @@ export interface RateLimitResult {
 /**
  * Check if a user request should be allowed.
  * Call this BEFORE processing any request.
+ *
+ * `dailyCount` is the host's count of today's questions, from its database.
+ * This instance keeps its own count as well and uses the higher one, so the
+ * daily cap still holds when the host has no count to give (anonymous users)
+ * or its query log is failing.
  */
 export function checkRateLimit(
   userId: string,
@@ -117,9 +141,11 @@ export function checkRateLimit(
     return { allowed: false, reason: 'Account temporarily restricted due to unusual activity. Please try again later.', retryAfterMs: 300_000 };
   }
 
-  // Check: daily limit (free)
+  // Check: daily limit
+  const answeredHere = bucket.day === currentDayET(now) ? bucket.dayCount : 0;
+  const usedToday = Math.max(dailyCount, answeredHere);
   const dailyLimit = tier === 'free' ? _limits.freeDailyLimit : _limits.proDailyLimit;
-  if (dailyCount >= dailyLimit) {
+  if (usedToday >= dailyLimit) {
     return {
       allowed: false,
       reason: tier === 'free'
@@ -163,8 +189,8 @@ export function checkRateLimit(
 
   // Warnings for approaching limits
   const warningThreshold = 0.8;
-  if (dailyCount >= Math.floor(dailyLimit * warningThreshold)) {
-    const remaining = dailyLimit - dailyCount;
+  if (usedToday >= Math.floor(dailyLimit * warningThreshold)) {
+    const remaining = dailyLimit - usedToday;
     return {
       allowed: true,
       warning: `You have ${remaining} question${remaining === 1 ? '' : 's'} remaining today.`,
@@ -172,6 +198,21 @@ export function checkRateLimit(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Count one question toward the user's daily limit. Call it when the question
+ * has been answered or cancelled, not when it was refused or failed on our
+ * side, so it agrees with what the host logs.
+ */
+export function recordQuestion(userId: string): void {
+  const bucket = getOrCreateBucket(userId);
+  const today = currentDayET(Date.now());
+  if (bucket.day !== today) {
+    bucket.day = today;
+    bucket.dayCount = 0;
+  }
+  bucket.dayCount += 1;
 }
 
 // ============================================================

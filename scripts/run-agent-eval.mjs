@@ -40,9 +40,15 @@ function parseArgs(argv) {
 /** Run one prompt through the handler; collect tool calls + text (or refusal) */
 async function runCase(evalCase) {
   const started = Date.now();
+  let usage = null;
   const response = handleMiliChat(
     { message: evalCase.prompt },
-    { userId: `mili-eval-${evalCase.id}`, tier: 'pro', dailyCount: 0 },
+    {
+      userId: `mili-eval-${evalCase.id}`,
+      tier: 'pro',
+      dailyCount: 0,
+      onUsage: totals => { usage = totals; },
+    },
   );
 
   if (response.status !== 200) {
@@ -80,10 +86,10 @@ async function runCase(evalCase) {
       }
     }
   } catch (error) {
-    return { refused: false, crashed: String(error?.message || error), toolCalls, text, ms: Date.now() - started };
+    return { refused: false, crashed: String(error?.message || error), toolCalls, text, usage, ms: Date.now() - started };
   }
 
-  return { refused: false, toolCalls, text, ms: Date.now() - started };
+  return { refused: false, toolCalls, text, usage, ms: Date.now() - started };
 }
 
 function scoreCase(evalCase, run) {
@@ -168,6 +174,15 @@ async function main() {
   const toolSelCases = results.filter(r => 'toolSelection' in r.score.checks);
   const toolSelPass = toolSelCases.filter(r => r.score.checks.toolSelection).length;
 
+  // Real token use, the input to any cost estimate. Median next to the mean
+  // because a few tool-heavy questions dominate the total.
+  const measured = results.map(r => r.run.usage).filter(Boolean);
+  const mean = key => Math.round(measured.reduce((sum, u) => sum + u[key], 0) / measured.length);
+  const sortedInput = measured.map(u => u.inputTokens).sort((a, b) => a - b);
+  const tokenLine = measured.length > 0
+    ? `- Tokens/question (${measured[0].model}, n=${measured.length}): ${mean('inputTokens')} in (median ${sortedInput[Math.floor(sortedInput.length / 2)]}, max ${sortedInput.at(-1)}), ${mean('cachedTokens')} of those cached, ${mean('outputTokens')} out, ${(measured.reduce((sum, u) => sum + u.calls, 0) / measured.length).toFixed(1)} model calls`
+    : '- Tokens/question: not measured (no question reached Gemini)';
+
   const lines = [
     '# Agent-Layer Eval Report',
     '',
@@ -175,6 +190,7 @@ async function main() {
     `- Cases: ${results.length}, passed ${totalPass} (${(totalPass / results.length * 100).toFixed(0)}%)`,
     `- Tool selection: ${toolSelPass}/${toolSelCases.length} picked an expected tool`,
     `- Avg tool calls/case: ${(results.reduce((s, r) => s + r.run.toolCalls.length, 0) / results.length).toFixed(1)}`,
+    tokenLine,
     `- Stochastic model — track trends across runs, not single-run absolutes.`,
     '',
     '| Case | Category | Pass | Tools called | Checks |',
@@ -197,6 +213,7 @@ async function main() {
 
   console.log('');
   console.log(`Passed ${totalPass}/${results.length}; tool selection ${toolSelPass}/${toolSelCases.length}.`);
+  console.log(tokenLine.slice(2));
   console.log(`Report: ${path.relative(process.cwd(), reportPath)}`);
   console.log(`Transcripts: ${path.relative(process.cwd(), transcriptPath)}`);
 }

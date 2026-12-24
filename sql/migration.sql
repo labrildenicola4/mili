@@ -12,8 +12,11 @@ CREATE TABLE IF NOT EXISTS chat_queries (
   query_text TEXT NOT NULL,
   response_text TEXT,
   tools_used TEXT[] DEFAULT '{}',
-  token_count_input INTEGER,
-  token_count_output INTEGER,
+  model TEXT,
+  gemini_calls INTEGER,
+  token_count_input INTEGER,                    -- includes token_count_cached
+  token_count_cached INTEGER,
+  token_count_output INTEGER,                   -- includes thinking tokens
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
@@ -159,11 +162,15 @@ CREATE POLICY "Service role full access to odds snapshots"
 -- ============================================================
 -- Helper: count today's queries for a user (ET day boundary)
 -- ============================================================
-CREATE OR REPLACE FUNCTION get_daily_query_count(p_user_id UUID)
-RETURNS INTEGER AS $$
+CREATE OR REPLACE FUNCTION public.get_daily_query_count(p_user_id UUID)
+RETURNS INTEGER
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
   SELECT COUNT(*)::INTEGER
   FROM chat_queries
   WHERE user_id = p_user_id
-    AND created_at >= (NOW() AT TIME ZONE 'America/New_York')::DATE
-    AND created_at < ((NOW() AT TIME ZONE 'America/New_York')::DATE + INTERVAL '1 day');
-$$ LANGUAGE SQL SECURITY DEFINER;
+    AND (p_user_id = (SELECT auth.uid()) OR (SELECT auth.role()) = 'service_role')
+    AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York';
+$function$;

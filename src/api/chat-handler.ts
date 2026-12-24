@@ -4,9 +4,12 @@
 
 import { getGeminiClient, getSystemPrompt, GEMINI_MODEL, MAX_TOOL_ITERATIONS } from '../lib/gemini';
 import { TOOL_DECLARATIONS, executeToolCall } from '../lib/tools';
-import { TOOL_DISPLAY_NAMES, type ChatVisualization, type GroundingSource } from '../types';
+import { extractVisualizations, toModelResult } from '../lib/tool-result';
+import { createUsageTracker, type ChatOutcome, type TokenUsage, type UsageTracker } from '../lib/usage';
+import { TOOL_DISPLAY_NAMES, type GroundingSource } from '../types';
 import {
   checkRateLimit,
+  recordQuestion,
   validateChatInput,
   sanitizeToolArgs,
   sanitizeToolOutput,
@@ -22,6 +25,7 @@ import type { Content, Part } from '@google/genai';
 export { configureLimits, getLimits, getGlobalBudgetStatus } from '../lib/security';
 export type { RateLimits } from '../lib/security';
 export { evaluatePolicyScope } from '../lib/policy';
+export type { ChatOutcome, TokenUsage } from '../lib/usage';
 
 export const FREE_DAILY_LIMIT = 5;
 
@@ -35,13 +39,23 @@ interface ChatContext {
   userId: string;
   tier: 'free' | 'pro';
   dailyCount: number;
-  /** Called after successful query to log it */
+  /**
+   * Called once per answered question, to log it. A question the user cancels
+   * midway is logged too: its tokens were spent, so it counts toward the daily
+   * cap. Questions that fail on our side are not logged.
+   */
   onQueryComplete?: (data: {
     userId: string;
     queryText: string;
     responseText: string;
     toolsUsed: string[];
+    usage: TokenUsage;
   }) => Promise<void>;
+  /**
+   * Called once for every question that reached Gemini, however it ended and
+   * whether or not the user is signed in. Use it for cost monitoring.
+   */
+  onUsage?: (usage: TokenUsage, outcome: ChatOutcome) => void;
 }
 
 type MiliMode = 'debate' | undefined;
@@ -184,36 +198,6 @@ function extractGroundingSources(candidate: unknown): GroundingSource[] {
   return dedupeSources(extracted);
 }
 
-function extractVisualizations(candidate: unknown): ChatVisualization[] {
-  const typedCandidate = candidate as Record<string, unknown> | null | undefined;
-  const raw = typedCandidate?.visualizations;
-  if (!Array.isArray(raw)) return [];
-
-  return raw.filter((item): item is ChatVisualization => {
-    const chart = item as Record<string, unknown> | null | undefined;
-    if (!chart || typeof chart !== 'object') return false;
-    if (typeof chart.id !== 'string' || typeof chart.title !== 'string' || typeof chart.kind !== 'string') return false;
-
-    if (chart.kind === 'bar') {
-      return Array.isArray(chart.categories) && Array.isArray(chart.series);
-    }
-
-    if (chart.kind === 'pie') {
-      return Array.isArray(chart.slices);
-    }
-
-    if (chart.kind === 'radial_profile') {
-      return Array.isArray(chart.metrics);
-    }
-
-    if (chart.kind === 'radar_compare') {
-      return Array.isArray(chart.axes) && Array.isArray(chart.series);
-    }
-
-    return false;
-  });
-}
-
 function getFunctionToolConfig(mode?: MiliMode) {
   return {
     systemInstruction: getSystemPrompt(mode),
@@ -261,8 +245,9 @@ function shouldUseSearchOnly(message: string): boolean {
 
 async function streamSearchResponse(
   ai: ReturnType<typeof getGeminiClient>,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  sseEvent: (data: Record<string, unknown>) => Uint8Array,
+  usage: UsageTracker,
+  send: (data: Record<string, unknown>) => void,
+  signal: AbortSignal,
   contents: Content[],
   mode: MiliMode,
 ): Promise<{ text: string; groundingSources: GroundingSource[] }> {
@@ -275,7 +260,8 @@ async function streamSearchResponse(
     config: getSearchToolConfig(mode),
   });
 
-  for await (const chunk of response) {
+  for await (const chunk of usage.track(response)) {
+    if (signal.aborted) break;
     const candidate = chunk.candidates?.[0];
     if (candidate) {
       groundingSources = dedupeSources([
@@ -289,7 +275,7 @@ async function streamSearchResponse(
       if (!part.text) continue;
       const safeText = filterResponseContent(part.text);
       text += safeText;
-      controller.enqueue(sseEvent({ type: 'text', content: safeText }));
+      send({ type: 'text', content: safeText });
     }
   }
 
@@ -407,8 +393,34 @@ export function handleMiliChat(
   }
   contents.push({ role: 'user', parts: [{ text: message }] });
 
-  const stream = new ReadableStream({
+  // Aborted when the user closes the stream. The agent loop then stops at the
+  // next chunk instead of paying for an answer nobody is reading.
+  const cancellation = new AbortController();
+  const { signal } = cancellation;
+
+  const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const send = (data: Record<string, unknown>) => {
+        if (!signal.aborted) controller.enqueue(sseEvent(data));
+      };
+      const usage = createUsageTracker(GEMINI_MODEL);
+      let outcome: ChatOutcome = 'complete';
+
+      const logQuery = async (responseText: string, toolsUsed: string[]) => {
+        if (!context.onQueryComplete) return;
+        try {
+          await context.onQueryComplete({
+            userId: context.userId,
+            queryText: message.substring(0, 2000),
+            responseText: responseText.substring(0, 10000),
+            toolsUsed,
+            usage: usage.totals(),
+          });
+        } catch (logError) {
+          console.error('Mili: Failed to log query:', logError);
+        }
+      };
+
       try {
         const ai = getGeminiClient();
         const toolsUsed: string[] = [];
@@ -423,48 +435,35 @@ export function handleMiliChat(
 
         // Send rate limit warning if applicable
         if (rateResult.warning) {
-          controller.enqueue(sseEvent({ type: 'warning', message: rateResult.warning }));
+          send({ type: 'warning', message: rateResult.warning });
         }
 
         if (searchOnly) {
-          const searchResult = await streamSearchResponse(ai, controller, sseEvent, currentContents, body.mode);
+          const searchResult = await streamSearchResponse(ai, usage, send, signal, currentContents, body.mode);
           fullResponse = searchResult.text;
           groundingSources = searchResult.groundingSources;
 
-          if (!fullResponse.trim()) {
+          if (!fullResponse.trim() && !signal.aborted) {
             const fallback = "I couldn't find enough grounded information to answer that cleanly. Try asking in a more specific sports context and I'll take another crack at it.";
             fullResponse = fallback;
-            controller.enqueue(sseEvent({ type: 'text', content: fallback }));
+            send({ type: 'text', content: fallback });
           }
 
           if (groundingSources.length > 0) {
-            controller.enqueue(sseEvent({ type: 'sources', sources: groundingSources }));
+            send({ type: 'sources', sources: groundingSources });
           }
 
-          if (context.onQueryComplete) {
-            try {
-              await context.onQueryComplete({
-                userId: context.userId,
-                queryText: message.substring(0, 2000),
-                responseText: fullResponse.substring(0, 10000),
-                toolsUsed,
-              });
-            } catch (logError) {
-              console.error('Mili: Failed to log query:', logError);
-            }
-          }
-
-          controller.enqueue(sseEvent({ type: 'done' }));
-          controller.close();
+          await logQuery(fullResponse, toolsUsed);
+          send({ type: 'done' });
           return;
         }
 
-        while (iterations < MAX_TOOL_ITERATIONS) {
+        while (iterations < MAX_TOOL_ITERATIONS && !signal.aborted) {
           iterations++;
 
           // Budget check for each Gemini call in the loop
           if (iterations > 1 && !checkGlobalBudget('gemini')) {
-            controller.enqueue(sseEvent({ type: 'text', content: '\n\n*[Reached API limit — response may be incomplete]*' }));
+            send({ type: 'text', content: '\n\n*[Reached API limit — response may be incomplete]*' });
             break;
           }
 
@@ -478,7 +477,8 @@ export function handleMiliChat(
           const functionCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
           const modelParts: Part[] = [];
 
-          for await (const chunk of response) {
+          for await (const chunk of usage.track(response)) {
+            if (signal.aborted) break;
             const candidate = chunk.candidates?.[0];
             if (candidate) {
               groundingSources = dedupeSources([
@@ -502,7 +502,7 @@ export function handleMiliChat(
                 // Filter response for accidentally leaked secrets before streaming to user
                 const safeText = filterResponseContent(part.text);
                 fullResponse += safeText;
-                controller.enqueue(sseEvent({ type: 'text', content: safeText }));
+                send({ type: 'text', content: safeText });
               }
 
               // Push ALL parts (including thoughtSignature) — Gemini 3 requires them
@@ -510,12 +510,12 @@ export function handleMiliChat(
             }
           }
 
-          if (!hasFunctionCalls) break;
+          if (!hasFunctionCalls || signal.aborted) break;
 
           // Hard cap on total tool calls
           totalToolCalls += functionCalls.length;
           if (totalToolCalls > MAX_TOTAL_TOOL_CALLS) {
-            controller.enqueue(sseEvent({ type: 'text', content: '\n\n*[Tool call limit reached]*' }));
+            send({ type: 'text', content: '\n\n*[Tool call limit reached]*' });
             break;
           }
 
@@ -523,12 +523,12 @@ export function handleMiliChat(
           const results = await Promise.all(
             functionCalls.map(async (fc) => {
               const displayName = TOOL_DISPLAY_NAMES[fc.name] || fc.name;
-              controller.enqueue(sseEvent({ type: 'tool_call', name: fc.name, displayName }));
+              send({ type: 'tool_call', name: fc.name, displayName });
 
               // Sanitize tool arguments
               const sanitizedArgs = sanitizeToolArgs(fc.name, fc.args);
               if (!sanitizedArgs) {
-                controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
+                send({ type: 'tool_result', name: fc.name });
                 return { id: fc.id, name: fc.name, response: { error: 'Invalid tool arguments' } };
               }
 
@@ -550,11 +550,12 @@ export function handleMiliChat(
 
               const visualizations = extractVisualizations(result);
               if (visualizations.length > 0) {
-                controller.enqueue(sseEvent({ type: 'visualization', visualizations }));
+                send({ type: 'visualization', visualizations });
               }
 
-              controller.enqueue(sseEvent({ type: 'tool_result', name: fc.name }));
-              return { id: fc.id, name: fc.name, response: result as Record<string, unknown> };
+              send({ type: 'tool_result', name: fc.name });
+              // The user has the charts; the model only needs their numbers
+              return { id: fc.id, name: fc.name, response: toModelResult(result as Record<string, unknown>) };
             }),
           );
 
@@ -571,7 +572,7 @@ export function handleMiliChat(
 
         // Safety net: if the loop finished with tool data but no text,
         // make one final Gemini call WITHOUT tools to force a text response
-        if (!fullResponse.trim() && toolsUsed.length > 0) {
+        if (!fullResponse.trim() && toolsUsed.length > 0 && !signal.aborted) {
           try {
             const finalResponse = await ai.models.generateContentStream({
               model: GEMINI_MODEL,
@@ -584,7 +585,8 @@ export function handleMiliChat(
                 // No tools — force a text-only response
               },
             });
-            for await (const chunk of finalResponse) {
+            for await (const chunk of usage.track(finalResponse)) {
+              if (signal.aborted) break;
               const candidate = chunk.candidates?.[0];
               if (candidate) {
                 groundingSources = dedupeSources([
@@ -597,7 +599,7 @@ export function handleMiliChat(
                 if (part.text) {
                   const safeText = filterResponseContent(part.text);
                   fullResponse += safeText;
-                  controller.enqueue(sseEvent({ type: 'text', content: safeText }));
+                  send({ type: 'text', content: safeText });
                 }
               }
             }
@@ -607,34 +609,21 @@ export function handleMiliChat(
         }
 
         // Last resort: if still no text after everything, send a fallback
-        if (!fullResponse.trim()) {
+        if (!fullResponse.trim() && !signal.aborted) {
           const synthesized = synthesizeResponseFromToolResults(executedToolResults);
           const fallback = synthesized || "I pulled some data but couldn't put together a response. Could you rephrase your question? I'll take another crack at it.";
           fullResponse = fallback;
-          controller.enqueue(sseEvent({ type: 'text', content: fallback }));
+          send({ type: 'text', content: fallback });
         }
 
         if (groundingSources.length > 0) {
-          controller.enqueue(sseEvent({ type: 'sources', sources: groundingSources }));
+          send({ type: 'sources', sources: groundingSources });
         }
 
-        // Log the query
-        if (context.onQueryComplete) {
-          try {
-            await context.onQueryComplete({
-              userId: context.userId,
-              queryText: message.substring(0, 2000),
-              responseText: fullResponse.substring(0, 10000),
-              toolsUsed,
-            });
-          } catch (logError) {
-            console.error('Mili: Failed to log query:', logError);
-          }
-        }
-
-        controller.enqueue(sseEvent({ type: 'done' }));
-        controller.close();
+        await logQuery(fullResponse, toolsUsed);
+        send({ type: 'done' });
       } catch (error) {
+        outcome = 'error';
         console.error('Mili chat stream error:', error);
         let errMsg = 'Something went wrong. Please try again.';
         if (error instanceof Error) {
@@ -648,11 +637,22 @@ export function handleMiliChat(
             errMsg = normalizeStreamErrorMessage(error);
           }
         }
-        controller.enqueue(sseEvent({ type: 'error', message: errMsg }));
-        controller.close();
+        send({ type: 'error', message: errMsg });
       } finally {
         releaseStream(context.userId);
+        if (!signal.aborted) controller.close();
+        else if (outcome === 'complete') outcome = 'cancelled';
+        if (outcome !== 'error') recordQuestion(context.userId);
+        const totals = usage.totals();
+        try {
+          if (totals.calls > 0) context.onUsage?.(totals, outcome);
+        } catch (usageError) {
+          console.error('Mili: onUsage callback failed:', usageError);
+        }
       }
+    },
+    cancel() {
+      cancellation.abort();
     },
   });
 
