@@ -88,6 +88,7 @@ export {
   pythagoreanExpectation, getPythagoreanAnalysis,
   getStrengthOfSchedule, getScheduleFactors,
   getNBAAdvancedStats, getNBALeagueAdvancedStats,
+  parseLeagueShotLocations,
   getNFLAdvancedStats,
   getMLBAdvancedStats, simulateMLBGame,
   getLeagueGoalStats, simulateSoccerMatch,

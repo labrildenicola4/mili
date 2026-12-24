@@ -15,7 +15,7 @@ export {
 } from './nba';
 
 export {
-  getNBAShotValue, getNBALeagueShotValueTable,
+  getNBAShotValue, getNBALeagueShotValueTable, parseLeagueShotLocations,
   type NBATeamShotValue, type TeamZoneStats,
 } from './nba-shot-value';
 

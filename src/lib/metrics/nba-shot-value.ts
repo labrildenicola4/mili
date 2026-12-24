@@ -146,17 +146,19 @@ async function nbaStatsFetch(url: string, cacheKey: string, ttl: number): Promis
 }
 
 /**
- * Parses leaguedashteamshotlocations. The endpoint returns a flat rowSet
+ * Parses leaguedashteamshotlocations. Unlike the other stats endpoints, its
+ * `resultSets` is a single object, not an array. It holds a flat rowSet
  * where columns for each zone repeat (FGM, FGA, FG_PCT x 7 zones).
  * We parse by positional index rather than header name.
  *
- * Row shape after 4 team-metadata cols:
+ * Row shape after the team columns:
  *   [FGM_z1, FGA_z1, FG_PCT_z1, FGM_z2, FGA_z2, FG_PCT_z2, ...] × 7 zones
  */
-function parseLeagueShotLocations(payload: JsonLike): RawZoneRow[] {
-  if (!payload?.resultSets?.[0]?.rowSet) return [];
-  const rows = payload.resultSets[0].rowSet as unknown[][];
-  const headers = (payload.resultSets[0].headers || []) as unknown[];
+export function parseLeagueShotLocations(payload: JsonLike): RawZoneRow[] {
+  const resultSet = Array.isArray(payload?.resultSets) ? payload.resultSets[0] : payload?.resultSets;
+  if (!Array.isArray(resultSet?.rowSet)) return [];
+  const rows = resultSet.rowSet as unknown[][];
+  const headers = (resultSet.headers || []) as unknown[];
   // Resolve flat column headers — nested headers sometimes appear as the second
   // element; the last entry in the headers array is the flat column list.
   let columnHeaders: string[] | null = null;
@@ -456,6 +458,11 @@ function matchTeamRow(rows: RawZoneRow[], teamName: string): RawZoneRow | null {
   const needle = teamName.toLowerCase();
   const exact = rows.find((r) => r.teamName.toLowerCase() === needle);
   if (exact) return exact;
+  // ESPN says "Los Angeles Clippers" where the NBA says "LA Clippers", and
+  // "nets" is inside "hornets", so compare the nickname as a whole word first
+  const nickname = needle.split(/\s+/).pop();
+  const byNickname = rows.filter((r) => r.teamName.toLowerCase().split(/\s+/).pop() === nickname);
+  if (byNickname.length === 1) return byNickname[0];
   return (
     rows.find((r) =>
       r.teamName.toLowerCase().includes(needle) ||

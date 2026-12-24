@@ -1421,7 +1421,11 @@ export async function fetchNBAPlayerShotProfile(
 ): Promise<NBAPlayerShotProfileResult | { error: string }> {
   const lookup = await fetchNBAPlayerSeason(supabase, playerName, season);
   if (lookup.error) return { error: lookup.error };
-  if (!lookup.player?.id) return { error: `Could not resolve an NBA Stats player ID for "${playerName}".` };
+  // The fallback sources carry ESPN ids. Sent to NBA Stats, one of those would
+  // return nothing, or a different player's shots.
+  if (lookup.resolution.method !== 'nba_stats_api' || !lookup.player?.id) {
+    return { error: `NBA Stats has no shot data for "${playerName}" right now. Answer without a shot profile and say so.` };
+  }
 
   const requestedSeason = season ?? lookup.seasonStats?.season ?? getCurrentNBASeason();
   const seasonText = formatNBASeason(requestedSeason);
